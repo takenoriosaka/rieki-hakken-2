@@ -109,6 +109,13 @@ def _playwright_descriptions(page, urls: list[str]) -> dict[str, str]:
             except Exception:
                 pass  # 見出しが無い商品もある（説明文なし）
             desc = page.evaluate(_EXTRACT_DESCRIPTION_TESTID_JS) or page.evaluate(_EXTRACT_DESCRIPTION_JS)
+            # 配送料の負担（登録モデルの仕入れ上限に使う）。同じページを読んだついでに控える
+            try:
+                payer = page.evaluate(_EXTRACT_SHIPPING_PAYER_JS)
+                if payer:
+                    _shipping[url] = payer
+            except Exception:
+                pass
             # 説明文なしは ''（取得エラーの URL は結果に含めない＝呼び出し側で区別できる）
             results[url] = desc or ""
             # 同じページの商品写真のURLも控えておく（get_image_urls で再取得せずに使う）
@@ -123,6 +130,18 @@ def _playwright_descriptions(page, urls: list[str]) -> dict[str, str]:
 # 説明文の取得時に同じページから取った商品写真のURL（商品URL → 写真URLの一覧）。
 # 写真から型番を読む機能（photo_reader）用
 _image_urls: dict[str, list[str]] = {}
+# 商品ページの配送料の負担（商品URL → "込み" / "着払い"）
+_shipping: dict[str, str] = {}
+_EXTRACT_SHIPPING_PAYER_JS = r"""
+() => {
+  const t = document.body ? document.body.innerText : '';
+  const m = t.match(/配送料の負担\s*[\n:：]?\s*(送料込み|着払い)/);
+  if (m) return m[1] === '送料込み' ? '込み' : '着払い';
+  if (/送料込み\s*[（(]出品者負担/.test(t)) return '込み';
+  if (/着払い\s*[（(]購入者負担/.test(t)) return '着払い';
+  return '';
+}
+"""
 
 
 def get_image_urls(page, urls: list[str]) -> dict[str, list[str]]:
@@ -296,31 +315,49 @@ def _playwright_cheap_listings(
         f"&price_max={max_price}&item_types=mercari"
     )
 
-    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    _wait_for_items(page)
-
-    raw = page.evaluate(_EXTRACT_LISTINGS_JS)
-
     ex_lower = [w.lower() for w in exclude_words] if exclude_words else []
     items = []
-    for r in raw:
-        if len(items) >= count:
+    seen: set[str] = set()
+    # 1ページは約96件。足りないときは page_token=v1:1, v1:2 … で次のページを読む（2026-11 ログインなしで確認）
+    for pg in range(_MAX_SEARCH_PAGES):
+        page.goto(url + (f"&page_token=v1%3A{pg}" if pg else ""), wait_until="domcontentloaded", timeout=30000)
+        _wait_for_items(page)
+
+        raw = page.evaluate(_EXTRACT_LISTINGS_JS)
+
+        new = 0
+        for r in raw:
+            if len(items) >= count:
+                break
+            price = _parse_price(r.get("price", ""))
+            if not price or price > max_price:
+                continue
+            title = r.get("title", "").strip()
+            # タイトルに除外ワードが含まれる場合はスキップ
+            if ex_lower and any(w in title.lower() for w in ex_lower):
+                continue
+            item_url = r.get("url", "")
+            if item_url in seen:
+                continue
+            seen.add(item_url)
+            new += 1
+            items.append(Item(
+                title=title,
+                price=price,
+                url=item_url,
+                source="mercari_cheap",
+                image_url=r.get("image"),
+            ))
+        # 必要数に達した・最後のページ（少ない）・新しい出品が無い → 打ち切り
+        if len(items) >= count or len(raw) < _MIN_FULL_PAGE or not new:
             break
-        price = _parse_price(r.get("price", ""))
-        if not price or price > max_price:
-            continue
-        title = r.get("title", "").strip()
-        # タイトルに除外ワードが含まれる場合はスキップ
-        if ex_lower and any(w in title.lower() for w in ex_lower):
-            continue
-        items.append(Item(
-            title=title,
-            price=price,
-            url=r.get("url", ""),
-            source="mercari_cheap",
-            image_url=r.get("image"),
-        ))
     return items
+
+
+# メルカリ検索の読むページ数の上限（1ページ約96件 × 4 ≒ 取得件数の上限 300件ぶん）と、
+# 「次のページがありそう」とみなす1ページの件数
+_MAX_SEARCH_PAGES = 4
+_MIN_FULL_PAGE = 60
 
 
 # 検索結果の「中身入りセル」（価格が描画済みのセル）の数

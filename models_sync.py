@@ -1,0 +1,184 @@
+"""
+配布されたモデル（shared_models/。本人の Mac の export_models.py が作る）を、モデル登録（model_registry.json）に取り込む
+
+・仲間の Mac（.rieki_friend_mode がある）だけ。app.py の起動時に呼ぶ（更新直後の1回目の起動から効くように start.command ではなく app.py）。
+・取り込むのは「まだ取り込んだことのない ID のモデルだけ」。取り込んだ ID は model_registry.json の `shared_imported` に記録し、
+  記録済み・同じ ID が既にあるものは足さない（仲間が編集・削除・オン/オフしたモデルは上書きも復活もしない）。
+・足したモデルは「探さない」（enabled = false）から始まる。写真は model_photos/ にコピーする。
+・写真の特徴量: 版（fp_version）が違う、またはこの Mac の Vision と長さが違うときは、この Mac で計算し直す。
+  計算できなければ配られた特徴量をそのまま使う。
+・shared_models/models.json の SHA-256 を .shared_models.sha256（git 管理外）に控え、変わったときだけ取り込む。
+・どんなときもエラーで止めない（ツールの起動を止めない）。
+
+使い方:
+  ./venv/bin/python models_sync.py --auto    # 変わっていれば取り込む（仲間の Mac だけ）
+  ./venv/bin/python models_sync.py --force   # 変わっていなくても確認する（仲間の Mac だけ）
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import sys
+from datetime import datetime
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SHARED_DIR = os.path.join(BASE_DIR, "shared_models")
+SHARED_JSON = os.path.join(SHARED_DIR, "models.json")
+SHARED_PHOTOS = os.path.join(SHARED_DIR, "photos")
+STAMP_PATH = os.path.join(BASE_DIR, ".shared_models.sha256")
+FRIEND_MARK = os.path.join(BASE_DIR, ".rieki_friend_mode")
+_ID_RE = re.compile(r"[0-9a-f]{10}")
+_FILE_RE = re.compile(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg")
+
+
+def _str(v, limit: int = 80) -> str:
+    return str(v or "").strip()[:limit]
+
+
+def _clean(se: dict) -> dict | None:
+    """配られた1件の形を確かめる。おかしければ None"""
+    if not isinstance(se, dict) or not _ID_RE.fullmatch(str(se.get("id") or "")):
+        return None
+    brand, name = _str(se.get("brand")), _str(se.get("name"))
+    try:
+        price = int(se.get("price"))
+    except (TypeError, ValueError):
+        return None
+    if not brand or not name or price <= 0:
+        return None
+    photos = []
+    for p in se.get("photos") or []:
+        f = os.path.basename(str((p or {}).get("file") or ""))
+        if _FILE_RE.fullmatch(f) and os.path.isfile(os.path.join(SHARED_PHOTOS, f)):
+            photos.append({"file": f, "fp": str(p.get("fp") or ""), "fp_version": str(p.get("fp_version") or "")})
+    if not photos:
+        return None
+    e = {"id": se["id"], "brand": brand, "name": name, "query": _str(se.get("query")), "price": price}
+    for key in ("words", "numbers", "exclude"):
+        v = [_str(x, 40) for x in (se.get(key) or []) if _str(x, 40)][:30]
+        if v:
+            e[key] = v
+    e["photos"] = photos
+    return e
+
+
+def _fp_len(fp: str) -> int:
+    try:
+        return len(base64.b64decode(fp)) // 4
+    except Exception:
+        return 0
+
+
+def _fix_fingerprints(entries: list[dict], model_match) -> int:
+    """版が違う・この Mac の Vision と長さが違う特徴量を計算し直す。計算し直した枚数を返す"""
+    if not entries or not model_match.available():
+        return 0
+    local_len = None
+    first = entries[0]["photos"][0]
+    with open(os.path.join(SHARED_PHOTOS, first["file"]), "rb") as f:
+        v = model_match.fingerprint(f.read())
+    if v is not None:
+        local_len = len(v)
+    else:
+        return 0   # この Mac では計算できない → 配られた特徴量のまま
+    n = 0
+    for e in entries:
+        for p in e["photos"]:
+            if p["fp"] and p["fp_version"] == model_match.FP_VERSION and _fp_len(p["fp"]) == local_len:
+                continue
+            with open(os.path.join(SHARED_PHOTOS, p["file"]), "rb") as f:
+                v = model_match.fingerprint(f.read())
+            if v is not None:
+                p["fp"] = base64.b64encode(model_match._pack(v)).decode("ascii")
+                p["fp_version"] = model_match.FP_VERSION
+                n += 1
+    return n
+
+
+def import_shared(force: bool = False) -> dict | None:
+    """取り込む。前回と同じ中身なら None（force なら必ず確認）"""
+    if not os.path.isfile(SHARED_JSON):
+        return None
+    with open(SHARED_JSON, "rb") as f:
+        blob = f.read()
+    h = hashlib.sha256(blob).hexdigest()
+    try:
+        with open(STAMP_PATH, encoding="utf-8") as f:
+            old = f.read().strip()
+    except OSError:
+        old = ""
+    if h == old and not force:
+        return None
+    src = json.loads(blob.decode("utf-8"))
+    sys.path.insert(0, BASE_DIR)
+    import model_match
+
+    with model_match._lock:
+        data = model_match.load()
+        imported = list(data.get("shared_imported") or [])
+        seen = set(imported)
+        existing = {e.get("id") for e in data["entries"]}
+        new = []
+        for raw in src.get("entries") or []:
+            e = _clean(raw)
+            if e is None or e["id"] in seen:
+                continue
+            seen.add(e["id"])
+            imported.append(e["id"])
+            if e["id"] in existing:      # 同じ ID が既にある（本人の Mac など）→ 足さない
+                continue
+            new.append(e)
+        refit = _fix_fingerprints(new, model_match)
+        os.makedirs(model_match.PHOTO_DIR, exist_ok=True)
+        now = datetime.now().isoformat(timespec="seconds")
+        for e in new:
+            for p in e["photos"]:
+                with open(os.path.join(SHARED_PHOTOS, p["file"]), "rb") as f:
+                    b = f.read()
+                with open(os.path.join(model_match.PHOTO_DIR, p["file"]), "wb") as f:
+                    f.write(b)
+            entry = {k: e[k] for k in ("id", "brand", "name", "query", "price")}
+            entry["enabled"] = False
+            for key in ("words", "numbers", "exclude"):
+                if key in e:
+                    entry[key] = e[key]
+            entry["photos"] = e["photos"]
+            entry["created_at"] = entry["updated_at"] = now
+            entry["origin"] = "shared_models"
+            data["entries"].append(entry)
+        data["shared_imported"] = imported
+        model_match.save(data)
+    with open(STAMP_PATH, "w", encoding="utf-8") as f:
+        f.write(h + "\n")
+    return {"added": len(new), "refit": refit, "total": len(data["entries"])}
+
+
+def run_auto(force: bool = False) -> None:
+    """起動時に呼ぶ。仲間の Mac だけ・失敗しても止めない"""
+    if not os.path.exists(FRIEND_MARK):
+        return
+    try:
+        r = import_shared(force)
+    except Exception as ex:  # 取り込みの失敗でツールの起動を止めない
+        print(f"[注意] 登録モデルの取り込みに失敗しました（{type(ex).__name__}: {ex}）。ツールはそのまま使えます。")
+        return
+    if r is None:
+        return
+    if r["added"]:
+        print(f"登録モデルを {r['added']} 件追加しました（モデル登録 全{r['total']}件）。")
+        print("  追加した分は「探さない」になっています。画面の「モデル登録」で探したいモデルをオンにしてください。")
+    else:
+        print("登録モデルを確認しました（新しいモデルはありませんでした）。")
+
+
+if __name__ == "__main__":
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg in ("--auto", "--force"):
+        run_auto(force=(arg == "--force"))
+        sys.exit(0)
+    print(__doc__)
+    sys.exit(1)

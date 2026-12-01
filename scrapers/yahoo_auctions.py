@@ -118,12 +118,40 @@ def get_cheap_listings(
     return _filter_excluded(items, exclude_words)[:count]
 
 
+# 1ページの最大件数。n に 100 より大きい値（や 20/50/100 以外）を渡すと 50件に戻される（2026-11 確認）ので、
+# それより多いときは b（何件目から）を進めて 100件ずつ読む
+_PAGE_MAX = 100
+_MAX_FETCH_PAGES = 3   # 100件 × 3 = 取得件数の上限 300件
+
+
 def _fetch(search_query: str, max_price: int, min_price: int, count: int) -> list[Item]:
+    if count <= _PAGE_MAX:
+        # n は 20 / 50 / 100 のどれか（それ以外の 80 等は 50件に戻される）。足りる最小の値で読み、呼び出し元で count 件に切る
+        n = next(v for v in (20, 50, 100) if v >= count)
+        return _fetch_page(search_query, max_price, min_price, n, 1)
+    items: list[Item] = []
+    seen: set[str] = set()
+    for i in range(_MAX_FETCH_PAGES):
+        if i:
+            time.sleep(1)   # ページの間は1秒空ける
+        page_items = _fetch_page(search_query, max_price, min_price, _PAGE_MAX, 1 + i * _PAGE_MAX)
+        new = [it for it in page_items if it.url not in seen]
+        for it in new:
+            seen.add(it.url)
+        items.extend(new)
+        # 新しい出品が無い（最後のページの先）・必要数に達した → 打ち切り。
+        # 半分も無いページは最後のページとみなす（読み取れない出品が数件あっても続きは読む）
+        if not new or len(items) >= count or len(page_items) < _PAGE_MAX // 2:
+            break
+    return items
+
+
+def _fetch_page(search_query: str, max_price: int, min_price: int, n: int, start: int) -> list[Item]:
     params = {
         "p":           search_query,
         "va":          search_query,
-        "b":           1,
-        "n":           count,
+        "b":           start,
+        "n":           n,
         "s1":          "cbids",
         "o1":          "a",
         "mode":        1,
@@ -179,6 +207,8 @@ def _parse_description(html: str) -> str | None:
 # 説明文の取得時に同じページから取った商品写真のURL（商品URL → 写真URLの一覧）。
 # 写真から型番を読む機能（photo_reader）用
 _image_urls: dict[str, list[str]] = {}
+# 検索結果に載っていた送料（商品URL → 円。0 = 送料無料）。登録モデルの仕入れ上限（本体＋送料）に使う
+_shipping: dict[str, int] = {}
 
 
 def get_image_urls(url: str) -> list[str] | None:
@@ -412,6 +442,17 @@ def _parse_json_item(d: dict, max_price: int):
             end_time = int(em.group(1))
 
     is_auction = not has_buynow and not is_flea
+
+    # 送料（検索結果の JSON。2026-11-30 確認）: 送料無料 = 0、出品者が決めた送料 = その額、
+    # 落札後に決まる（shippingFeeSetTiming=LATER）・不明 = 記録しない（呼び出し側で仮の送料）
+    if d.get("isFreeShipping") is True:
+        _shipping[url] = 0
+    else:
+        fee = _to_int(d.get("buyNowPriceShippingFee") if has_buynow else d.get("currentPriceShippingFee"))
+        if fee is None:
+            fee = _to_int(d.get("currentPriceShippingFee"))
+        if fee is not None and fee > 0 and d.get("shippingFeeSetTiming") != "LATER":
+            _shipping[url] = fee
 
     return Item(
         title=title,

@@ -169,15 +169,18 @@ function mlQuickMsg(msg, ok) {
 function mlPriceOk(v) {
   return v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0);
 }
-// 検索数の選び方（リサーチ画面の取得件数と同じ 少なめ/普通/多め。空＝リサーチ画面の取得件数）
+// 検索数の選び方（リサーチ画面の取得件数と同じ 50〜300件の6択。空＝リサーチ画面の取得件数）
 function mlPerOptionsHtml(val) {
-  const v = String(val || '');
-  return [['', 'おまかせ（リサーチ画面の件数）']].concat(PER_SOURCE_PRESETS.map(([n, l]) => [String(n), `${l}（${n}件）`]))
+  // 以前の選択肢（20件・80件など）で登録したブランドは、近いボタンの件数として表示する（サーバー側も同じく丸める）
+  const v = val ? String(snapPerSource(val)) : '';
+  const opts = [['', 'おまかせ（リサーチ画面の件数）']].concat(PER_SOURCE_PRESETS.map(([n, l]) => [String(n), `${l}（${n}件）`]));
+  return opts
     .map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
 function mlPerLabel(n) {
-  const p = PER_SOURCE_PRESETS.find(([v]) => v === Number(n));
-  return p ? `${p[1]} ${n}件` : `${n}件`;
+  const s = snapPerSource(n);
+  const p = PER_SOURCE_PRESETS.find(([v]) => v === s);
+  return p ? `${p[1]} ${s}件` : `${s}件`;
 }
 // 入力のチェック（追加・編集で共通）。問題なければ ''
 function mlFieldsError(f) {
@@ -367,7 +370,7 @@ function mlEstimate() {
   let total = 0;
   entries.forEach(e => {
     const bq = (e.en_query || enSet.has(e.name)) ? 2 : 1;
-    const per = Number(e.per_source) || Number(cond.per_source) || 20;
+    const per = (e.per_source ? snapPerSource(e.per_source) : 0) || Number(cond.per_source) || 50;
     const terms = (e.models || []).length + (e.model_numbers || []).length;
     let ep = 0, eq = 0;
     if (terms) { ep = terms; eq = bq * terms; }

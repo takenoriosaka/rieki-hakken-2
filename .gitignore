@@ -47,13 +47,18 @@ course_genre_notes.md
 # 前回取り込んだ brands.json（平文のブランド一覧。こちらは git 管理）の印
 .brands_json.sha256
 
-# モデル登録（自分の登録・写真・共有設定。model_share.json は GitHub トークンを含みうる。公開しない）
+# モデル登録（この Mac の個人データ。コミットしない）
 model_registry.json
-model_registry.json.*
+model_registry.json.tmp
+model_registry.json.broken-*
 model_photos/
 model_share.json
-model_share.json.*
-# 自動更新を止めるマーカー（開発用）
+model_share.json.tmp
 .rieki_no_update
-# パッチ適用前のバックアップ
 .backup-patch-*/
+# 登録モデルの「違う」の記録（人ごと。コミットしない）
+model_feedback.json
+model_feedback.json.*
+# 前回取り込んだ shared_models/models.json（配布する登録モデル。こちらは git 管理）の印
+.shared_models.sha256
+shared_models/models.json.tmp

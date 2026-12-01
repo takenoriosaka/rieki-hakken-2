@@ -19,17 +19,6 @@
   それでも同じ柄・同じ色の形違いは 0.80 を超えることがあるので、結果のカードに登録写真を並べて目で確認できるようにしている。
 ・出品の写真の特徴量は DB の model_fp_cache に写真URLごとに保存する（同じ写真は取り直さない）。
 ・使えるのは macOS で pyobjc-framework-Vision が入っているときだけ（ocr_reader と同じ条件）。
-・写真の似ている度は「全体の見た目」しか見ないので、同じ色・形のダウン等は別モデルでも「似ている」になる。
-  そこで登録に任意の「型番」（複数可）と「ファスナーの色」（黒 / 金属色）を持たせ、写真が似ている候補の上位だけを確かめる（_verify）:
-    型番: タイトル → 説明文 → 写真の文字（ocr_reader の Apple Vision OCR。写真は最大6枚 = 先頭2枚＋タグが写りがちな後ろ4枚）。
-      登録した型番があれば「型番一致」で確かさ 高（ほかの確認より優先）。このブランドの型番の形の別の型番だけが読めたら除外
-      （タトラス等で品番→モデル名の表 model_extractor.number_name が登録のモデル名と同じなら一致扱い）。読めなければほかの確認に任せる。
-    ファスナー: Mac 内 AI（Ollama の qwen3-vl。local_inspector.chat）に出品の写真（先頭2枚）を見せて 黒 / 金属 / 不明。
-      登録と違えば除外、不明は残して「要確認」。Ollama が使えなければ確認を省いて今までどおり残す。
-  2026-11-27 の試し（タトラスのダウン 31枚を目視と答え合わせ）: ファスナーの色ははっきり写った写真ならほぼ正解（黒を金属と誤答 0件。
-  隠れたファスナーを「黒」と答える誤りが3件）。ポケットの角度（縦 / ハの字 / 横）は指示の書き方で答えが大きく変わり（正解 5〜8割・
-  横のフラップを縦と誤答）、横の仕切りの数も同じ写真で 5本→7本 と揺れたため採用していない。
-  判定は写真URLごとに DB の model_attr_cache、型番用の OCR は photo_ocr_cache（出品URLの頭に "model:" を付けて通常の OCR と分ける）に保存。
 """
 
 import base64
@@ -42,6 +31,7 @@ import struct
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import datetime
 
@@ -63,24 +53,6 @@ _CACHE_TABLE = "model_fp_cache"
 
 DEFAULTS = {"model_match_strong": 0.80, "model_match_weak": 0.74}
 
-# ── 型番・ファスナーの確認（_verify） ──
-ZIPPER_CHOICES = ("黒", "金属")   # 画面では「黒」「金属色」。"" = 指定なし
-MAX_NUMBERS = 12
-_ATTR_TABLE = "model_attr_cache"
-_ATTR_VERSION = "1"        # ファスナーの判定の指示・縮小を変えたら上げる
-_CHECK_TOP = 20            # 1組の検索で型番・ファスナーを確かめる候補の上限（似ている度の高い順）
-_OCR_PHOTOS = 6            # 型番を読む写真の上限（先頭2枚＋後ろ4枚）
-_ZIP_PHOTOS = 2            # ファスナーを見る写真の枚数（先頭から）
-_ZIP_EDGE = 768
-_ZIP_TIMEOUT = 60
-_ZIP_SCHEMA = {"type": "object", "properties": {"zipper": {"type": "string", "enum": ["black", "metal", "unknown"]}},
-               "required": ["zipper"]}
-# 2026-11-27 の試しでいちばん当たった指示（英語のほうが安定。分からなければ unknown と言わせる）
-_ZIP_PROMPT = """You inspect a photo of a jacket for a resale shop. Look only at the main center front zipper (the long zipper that closes the jacket).
-"black": its teeth look black or dark (plastic, coated or matte dark metal).
-"metal": its teeth are shiny silver or gold metal.
-"unknown": the main zipper is not visible in this photo (back view, hidden under a flap or snaps, close-up of another part) or you are not sure."""
-
 # 写真が同じでも仕入れてはいけない出品（偽物・箱だけ・まとめ売り等）。ノベルティは登録するモデルのことがあるので除かない
 _BAD_RE = re.compile(r"偽物|偽造|レプリカ|コピー品|スーパーコピー|空箱|箱のみ|袋のみ|保存袋のみ|タグのみ|パーツのみ|"
                      r"まとめ売り|\d+\s*点セット|\d+\s*点まとめ|写真のみ|画像のみ|ジャンク")
@@ -88,8 +60,8 @@ _BAD_RE = re.compile(r"偽物|偽造|レプリカ|コピー品|スーパーコ�
 _lock = threading.RLock()
 _vision = {"checked": False, "ok": False}
 stats = {"searched": 0, "titled": 0, "compared": 0, "cached": 0, "downloaded": 0, "noimg": 0,
-         "strong": 0, "weak": 0, "seconds": 0.0,
-         "num_match": 0, "num_excluded": 0, "zip_ok": 0, "zip_excluded": 0, "zip_unknown": 0, "zip_skipped": 0}
+         "strong": 0, "weak": 0, "seconds": 0.0, "tier_A": 0, "tier_B": 0, "tier_C": 0,
+         "cand_A": 0, "cand_B": 0, "cand_C": 0, "desc_read": 0, "excluded": 0}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -299,37 +271,41 @@ def _text(v, label: str, required: bool, limit: int = 60) -> str:
     return s
 
 
-def _zipper(v) -> str:
-    s = str(v or "").strip()
-    s = {"指定なし": "", "金属色": "金属", "none": "", "black": "黒", "metal": "金属"}.get(s, s)
-    if s and s not in ZIPPER_CHOICES:
-        raise ValueError("ファスナーの色は「指定なし」「黒」「金属色」から選んでください")
-    return s
+_LIST_MAX = 30   # 検索ワード・型番・除外ワードはそれぞれ30個まで
 
 
-def _numbers(v) -> list[str]:
-    """型番の欄（カンマ・読点・空白区切り、または一覧）→ 型番の一覧（大文字・重複なし）"""
-    import unicodedata
-    parts = v if isinstance(v, list) else re.split(r"[,、，;／/\s]+", str(v or ""))
-    out = []
+def _list(v, label: str, upper: bool = False, limit: int = 40) -> list[str]:
+    """「、」「,」・改行区切りの文字（またはリスト）→ 重複なしのリスト。型番は大文字・全角を半角に"""
+    if v is None:
+        return []
+    parts = v if isinstance(v, list) else re.split(r"[,、，\n\r]+", str(v))
+    out, seen = [], set()
     for p in parts:
-        t = unicodedata.normalize("NFKC", str(p or "")).strip().upper()
-        if not t:
+        s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(p or ""))).strip()
+        if upper:
+            s = s.upper()
+        if not s:
             continue
-        if not re.fullmatch(r"[A-Z0-9][A-Z0-9\-.]{2,29}", t) or not re.search(r"\d", t):
-            raise ValueError(f"型番「{t[:30]}」は英数字（とハイフン）で入れてください（複数はカンマ区切り）")
-        if t not in out:
-            out.append(t)
-    if len(out) > MAX_NUMBERS:
-        raise ValueError(f"型番は{MAX_NUMBERS}個までにしてください")
+        if len(s) > limit:
+            raise ValueError(f"{label}は1つ{limit}文字までにしてください（「{s[:20]}…」）")
+        k = s.lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(s)
+    if len(out) > _LIST_MAX:
+        raise ValueError(f"{label}は{_LIST_MAX}個までにしてください")
     return out
 
 
-def norm_number(s: str) -> str:
-    """型番の照合用の形: 大文字・英数字だけ・読み間違いやすい O→0、I・L→1 をそろえる（両側に同じ変換をかけて比べる）"""
-    import unicodedata
-    t = re.sub(r"[^0-9A-Z]", "", unicodedata.normalize("NFKC", str(s or "")).upper())
-    return t.translate(str.maketrans({"O": "0", "I": "1", "L": "1"}))
+def _set_lists(e: dict, fields: dict) -> None:
+    """検索ワード（words）・型番（numbers）・除外ワード（exclude）。空なら項目ごと消す（昔の登録と同じ形に戻る）"""
+    for key, label, upper in (("words", "検索ワード", False), ("numbers", "型番", True), ("exclude", "除外ワード", False)):
+        if key in fields:
+            v = _list(fields.get(key), label, upper)
+            if v:
+                e[key] = v
+            else:
+                e.pop(key, None)
 
 
 def _add_photo(entry: dict, raw: bytes) -> None:
@@ -350,7 +326,7 @@ def _add_photo(entry: dict, raw: bytes) -> None:
 
 
 def add_entry(fields: dict, photos: list[bytes]) -> dict:
-    """モデルを登録する。fields: brand / name / query / price。photos: 写真のバイト列（1枚以上）"""
+    """モデルを登録する。fields: brand / name / query / price（任意で words / numbers / exclude）。photos: 写真のバイト列（1枚以上）"""
     if not photos:
         raise ValueError("写真を1枚以上選んでください")
     entry = {
@@ -359,31 +335,18 @@ def add_entry(fields: dict, photos: list[bytes]) -> dict:
         "name": _text(fields.get("name"), "モデル名", True),
         "query": _text(fields.get("query"), "検索する言葉", False),
         "price": _price(fields.get("price")),
-        "numbers": _numbers(fields.get("numbers")),
-        "zipper": "" if fields.get("zipper") == "auto" else _zipper(fields.get("zipper")),
         "enabled": True,
         "photos": [],
         "created_at": _now(),
         "updated_at": _now(),
     }
+    _set_lists(entry, fields)
     try:
         for raw in photos:
             _add_photo(entry, raw)
     except Exception:
         _remove_files(entry)
         raise
-    # 「写真から自動」: 登録写真からファスナーの色（Mac 内 AI）を、型番が空なら写真の文字（OCR）から型番を入れる
-    auto = fields.get("zipper") == "auto"
-    if auto or not entry["numbers"]:
-        try:
-            sug = suggest(photos, _brand_key(entry["brand"]), zipper=auto)
-            if auto:
-                entry["zipper"] = sug["zipper"]
-                entry["zipper_auto"] = True
-            if not entry["numbers"]:
-                entry["numbers"] = sug["numbers"]
-        except Exception as ex:
-            print(f"  [モデル登録] 写真からの自動入力を省きました: {type(ex).__name__}")
     with _lock:
         data = load()
         data["entries"].append(entry)
@@ -403,15 +366,9 @@ def update_entry(entry_id: str, fields: dict) -> dict:
             e["query"] = _text(fields["query"], "検索する言葉", False)
         if "price" in fields:
             e["price"] = _price(fields["price"])
-        if "numbers" in fields:
-            e["numbers"] = _numbers(fields["numbers"])
-        if "zipper" in fields:
-            z = _zipper(fields["zipper"])
-            if z != e.get("zipper", ""):
-                e.pop("zipper_auto", None)
-            e["zipper"] = z
         if "enabled" in fields:
             e["enabled"] = bool(fields["enabled"])
+        _set_lists(e, fields)
         e["updated_at"] = _now()
         save(data)
         return _public(e)
@@ -485,16 +442,24 @@ def _public(e: dict) -> dict:
     """画面に返す形（特徴量は返さない）"""
     return {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
             "price": e["price"], "enabled": bool(e.get("enabled", True)),
-            "numbers": list(e.get("numbers") or []), "zipper": e.get("zipper", ""),
-            "zipper_auto": bool(e.get("zipper_auto")),
+            "words": list(e.get("words") or []), "numbers": list(e.get("numbers") or []),
+            "exclude": list(e.get("exclude") or []),
             "photos": [p["file"] for p in e.get("photos", [])]}
 
 
 def view() -> dict:
     data = load()
+    fb = _fb_load()
     return {"available": available(), "max_photos": MAX_PHOTOS,
             "strong": DEFAULTS["model_match_strong"], "weak": DEFAULTS["model_match_weak"],
-            "entries": [_public(e) for e in data["entries"]]}
+            "entries": [_with_feedback(_public(e), e, fb) for e in data["entries"]]}
+
+
+def _with_feedback(pub: dict, e: dict, fb: dict) -> dict:
+    items = [x for x in fb["items"] if x["model_id"] == e["id"]]
+    pub["rejected"] = len(items)
+    pub["exclude_suggest"] = exclude_suggestions(e, items)
+    return pub
 
 
 def photo_path(file: str) -> str | None:
@@ -519,10 +484,9 @@ _MERCARI_ITEM_RE = re.compile(r"^https://jp\.mercari\.com/(?:[a-z]{2}(?:-[A-Za-z
 _MERCARI_PHOTO_RE = re.compile(r"^https://static\.mercdn\.net/item/detail/[\w/.\-]+\.(?:jpe?g|png|webp)(?:\?[\w=&.\-]*)?$")
 
 
-def fetch_mercari(url: str, brand: str = "") -> dict:
+def fetch_mercari(url: str) -> dict:
     """メルカリの商品ページ（出品中・売り切れ）の写真URL・商品名・値段。ログインなし。
-    brand があれば商品名と写真の文字（OCR。先頭2枚＋後ろ6枚）から型番の候補も出す（numbers）。
-    戻り値 {url, title, price, sold, images, numbers}"""
+    戻り値 {url, title, price, sold, images}"""
     m = _MERCARI_ITEM_RE.match(str(url or "").strip())
     if not m:
         raise ValueError("メルカリの商品ページのURL（https://jp.mercari.com/item/m… ）を貼ってください")
@@ -546,35 +510,9 @@ def fetch_mercari(url: str, brand: str = "") -> dict:
     if not images:
         raise ValueError("写真を取れませんでした（削除された商品か、URLが違います）")
     digits = re.sub(r"[^\d]", "", info.get("price") or "")
-    title = (info.get("title") or "")[:120]
-    numbers = []
-    brand = _brand_key(brand)
-    if brand:
-        try:
-            import ocr_reader
-            numbers = numbers_in_text(title, brand)
-            if ocr_reader.available():
-                got = ocr_reader.ocr_photos(list(dict.fromkeys(images[:2] + images[-6:])))
-                for n in numbers_in_text(got[0] if got else "", brand):
-                    if n not in numbers:
-                        numbers.append(n)
-        except Exception as ex:
-            print(f"  [モデル登録] 型番の読み取りを省きました: {type(ex).__name__}")
-    return {"url": item_url, "title": title,
+    return {"url": item_url, "title": (info.get("title") or "")[:120],
             "price": int(digits) if digits and len(digits) <= 8 else None,
-            "sold": bool(info.get("sold")), "images": images, "numbers": numbers[:MAX_NUMBERS]}
-
-
-def _brand_key(name: str) -> str:
-    """画面に入れたブランド名 → model_extractor のブランド名（タトラス等）。分からなければ入れたまま"""
-    name = str(name or "").strip()
-    if not name:
-        return ""
-    try:
-        import my_list
-        return my_list.canonical_brand({"name": name, "name_en": "", "aliases": []}) or name
-    except Exception:
-        return name
+            "sold": bool(info.get("sold")), "images": images}
 
 
 def download_mercari_photos(urls: list[str]) -> list[bytes]:
@@ -690,273 +628,159 @@ def _item_vectors(items: list, should_stop=None, on_step=None) -> dict[str, list
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 型番・ファスナーの色（登録時の自動入力と、照合後の確認）
+# 検索ワード・型番で探すときの「同じモデルか」の文字の判定（2026-11-30 追加）
+#   A = 型番一致（年式違い・色違いも同じモデル）/ B = モデル名一致 / C = 文字は合わないが写真が似ている
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _attr_init() -> None:
-    with database._conn() as conn:
-        conn.execute(f"""CREATE TABLE IF NOT EXISTS {_ATTR_TABLE} (
-            image_url TEXT NOT NULL, attr TEXT NOT NULL, version TEXT NOT NULL, value TEXT NOT NULL,
-            created_at TEXT NOT NULL, PRIMARY KEY (image_url, attr, version))""")
+TIER_LABELS = {"A": "型番一致", "B": "モデル名一致", "C": "写真だけ似ている"}
+_TIER_CONF = {"A": "高", "B": "中", "C": "低"}
+_DESC_MAX = 200   # 説明文を読む出品の上限（1モデルあたり。タイトルで型番一致のものは読まない）
+
+# 「年2桁＋季節1文字＋番号」の型番（タトラス: MTK20A4148 / MTKE21A4148-D / MTAT21A4754 / LTA13A4301）。
+# 頭の文字（M=メンズ/L=レディース）は同じ、系統の英字（TK・TKE・TA・TAT・TLA…）と年は違ってもよい
+_YEAR_NUMBER_RE = re.compile(r"([A-Z])([A-Z]{1,4})(\d{2})([AS])(\d{3,5})")
+# 検索ワードからモデル名を取り出すときに除く、ジャンル・性別などの一般的な言葉
+_GENERIC_WORDS = {
+    "ダウン", "ダウンジャケット", "ダウンコート", "ダウンベスト", "ジャケット", "コート", "アウター", "ブルゾン",
+    "パーカー", "ベスト", "バッグ", "ショルダーバッグ", "トートバッグ", "クラッチバッグ", "財布", "長財布", "ブーツ",
+    "スニーカー", "靴", "シューズ", "メンズ", "レディース", "ウール", "レザー", "中古", "美品", "新品",
+    "DOWN", "JACKET", "COAT", "BAG", "BOOTS", "MENS", "LADIES", "WOOL",
+}
 
 
-def _attr_get(url: str, attr: str) -> str | None:
-    with database._conn() as conn:
-        r = conn.execute(f"SELECT value FROM {_ATTR_TABLE} WHERE image_url = ? AND attr = ? AND version = ?",
-                         (url, attr, _ATTR_VERSION)).fetchone()
-    return r["value"] if r else None
+def _norm_text(s: str) -> str:
+    """照合用: 全角→半角（NFKC）・大文字"""
+    return unicodedata.normalize("NFKC", s or "").upper()
 
 
-def _attr_put(url: str, attr: str, value: str) -> None:
-    with database._conn() as conn:
-        conn.execute(f"INSERT OR REPLACE INTO {_ATTR_TABLE} (image_url, attr, version, value, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (url, attr, _ATTR_VERSION, value, _now()))
+def _squash(s: str) -> str:
+    """モデル名の照合用: 空白・ハイフン・中黒・長音・ドットを除く（アゴールド = アゴルド、TATRAS-AGORDO = TATRASAGORDO）"""
+    return re.sub(r"[\s\-_.・･ー〜~]", "", _norm_text(s))
 
 
-def ai_ready() -> tuple[bool, str]:
-    """ファスナーの色を判定する Mac 内 AI（Ollama）が使えるか。止まっていれば起動を試みる"""
-    import local_inspector
-    if not local_inspector.installed():
-        return False, "Ollama が入っていません"
-    return local_inspector.check_server(start=True)
+def _number_core(num: str) -> str:
+    """登録した型番 → 照合に使う形（末尾の -D 等の種別コードと空白・ハイフンを除く）"""
+    s = _norm_text(num).strip()
+    s = re.sub(r"[\s\-][A-Z]{1,2}$", "", s)    # MTKE21A4148-D → MTKE21A4148
+    return re.sub(r"[\s\-]", "", s)
 
 
-def zipper_of_photo(raw: bytes) -> str | None:
-    """写真1枚のファスナーの色: "黒" / "金属" / "不明"。AI を呼べなければ None"""
-    import local_inspector
-    b64 = local_inspector.prepare_image(raw, _ZIP_EDGE)
-    if not b64:
-        return "不明"
-    out = local_inspector.chat("Answer for this photo.", [b64], _ZIP_SCHEMA, system=_ZIP_PROMPT, timeout=_ZIP_TIMEOUT)
-    if not out:
-        return None
-    return {"black": "黒", "metal": "金属"}.get(str(out.get("zipper")), "不明")
-
-
-def _combine_zipper(vals: list[str]) -> str:
-    """写真ごとの答え → 1つに（黒と金属が割れたら不明）"""
-    got = {v for v in vals if v in ZIPPER_CHOICES}
-    return got.pop() if len(got) == 1 else "不明"
-
-
-def numbers_in_text(text: str, brand: str) -> list[str]:
-    """文字の中の「このブランドの型番の形」の型番（model_extractor の正規の形。1行ずつ・OCR の読み間違いを直した行でも）"""
-    import model_extractor
-    import ocr_reader
-    out = []
-    for ln in str(text or "").splitlines():
-        if not ln.strip():
+def number_patterns(numbers: list[str]) -> list[tuple[str, re.Pattern]]:
+    """登録した型番 → [(型番, 正規表現)]。年式違いを同じモデルとして拾い、前後の英数字の切れ目を必ず見る
+    （LTA-4148 が A4148 に一致してしまった誤りの対策: 年2桁＋季節＋番号の形全体が並んでいるときだけ一致）"""
+    out, seen = [], set()
+    sep = r"[\s\-]?"
+    for num in numbers:
+        core = _number_core(num)
+        if len(core) < 4:
             continue
-        for v in dict.fromkeys([ln, ocr_reader._fix_line(ln, brand)]):
-            m = model_extractor.extract(v, brand)
-            if model_extractor.is_number(m, brand) and m not in out:
-                out.append(m)
+        m = _YEAR_NUMBER_RE.fullmatch(core)
+        if m:
+            # 年・系統の英字を問わない形（店のコード TR が頭に付く TRMTK19A4148、年と続けた 2020MTK20A4148 も可）。
+            # 前に英字が続くもの・番号の後ろに数字が続くものは別物
+            pat = (rf"(?<![A-Z])(?:TR)?{m.group(1)}[A-Z]{{1,4}}{sep}\d{{2}}{sep}{m.group(4)}{sep}{m.group(5)}(?!\d)")
+            key = (m.group(1), m.group(4), m.group(5))
+        else:
+            body = sep.join(re.escape(c) for c in core)
+            tail = r"(?!\d)" if core[-1].isdigit() else r"(?![A-Z0-9])"
+            pat = rf"(?<![A-Z0-9]){body}{tail}"
+            key = core
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((core, re.compile(pat)))
     return out
 
 
-def suggest(photos: list[bytes], brand: str, zipper: bool = True) -> dict:
-    """登録写真からの自動入力: {"zipper": "黒"/"金属"/"", "numbers": [...], "note": str}
-    ファスナーは Mac 内 AI（先頭4枚まで）、型番は写真の文字（Apple Vision の OCR）から"""
-    import ocr_reader
-    res = {"zipper": "", "numbers": [], "note": ""}
-    if ocr_reader.available():
-        for raw in photos[:MAX_PHOTOS]:
-            for n in numbers_in_text("\n".join(ocr_reader.ocr_image(raw)), brand):
-                if n not in res["numbers"]:
-                    res["numbers"].append(n)
-    if zipper:
-        ok, reason = ai_ready()
-        if not ok:
-            res["note"] = f"ファスナーの色は自動で入れられませんでした（{reason}）"
-        else:
-            vals = [v for v in (zipper_of_photo(r) for r in photos[:4]) if v]
-            z = _combine_zipper(vals) if vals else "不明"
-            res["zipper"] = z if z in ZIPPER_CHOICES else ""
-            if not res["zipper"]:
-                res["note"] = "ファスナーの色は写真から分かりませんでした（必要なら自分で選んでください）"
-    return res
+def match_number(text: str, pats: list[tuple[str, re.Pattern]]) -> str:
+    """文の中の、登録型番と同じモデルの型番（見つかった文字列）。無ければ ''"""
+    t = _norm_text(text)
+    for _core, rx in pats:
+        m = rx.search(t)
+        if m:
+            return re.sub(r"\s+", "", m.group(0))
+    return ""
 
 
-def suggest_entry(entry_id: str) -> dict:
-    """登録済みのモデルの写真から自動入力の候補を出す（保存はしない。編集画面の「写真から自動で入れる」）"""
-    e = _find(load(), entry_id)
-    raws = []
-    for p in e.get("photos", []):
-        path = photo_path(p["file"])
-        if path:
-            with open(path, "rb") as f:
-                raws.append(f.read())
-    return suggest(raws, _brand_key(e["brand"]))
-
-
-def _number_check(text: str, brand: str, entries: list[dict]) -> tuple[str, dict | None, str]:
-    """文字（タイトル・説明文・写真の文字）の型番を登録と比べる。
-    戻り値 ("match", 一致した登録, 型番) / ("other", None, 読めた別の型番) / ("", None, "")"""
+def name_terms(e: dict, brand: str) -> list[str]:
+    """モデル名の照合に使う言葉: 登録のモデル名＋検索ワードからブランド名・型番・一般的な言葉を除いた残り"""
+    import free_research
     import model_extractor
-    if not text:
-        return "", None, ""
-    flat = norm_number(text)
-    for e in entries:
-        for n in e.get("numbers") or []:
-            k = norm_number(n)
-            if len(k) >= 5 and k in flat:
-                return "match", e, n
-    found = numbers_in_text(text, brand)
-    for n in found:
-        # 品番→モデル名の表（タトラス・モンクレール・カナダグース）で登録のモデル名と同じなら一致扱い（年違いの品番等）
-        name = model_extractor.number_name(n, brand)
-        if name:
-            for e in entries:
-                if e.get("numbers") and name.replace(" ", "") in e["name"].replace(" ", ""):
-                    return "match", e, n
-    if found:
-        return "other", None, found[0]
-    return "", None, ""
-
-
-def _ocr_photo_urls(urls: list[str]) -> list[str]:
-    """型番を読む写真: 先頭2枚＋後ろ4枚（タグ・品質表示は後ろの方に載せる人が多い）"""
-    pick = list(dict.fromkeys(urls[:2] + urls[-(_OCR_PHOTOS - 2):]))
-    return pick[:_OCR_PHOTOS]
-
-
-def _ocr_text(item_url: str, urls: list[str]) -> str | None:
-    import ocr_reader
-    pick = _ocr_photo_urls(urls)
-    key_url = "model:" + item_url
-    key = ocr_reader.photos_key(pick)
-    hit = database.get_cached_photo_ocr([(key_url, key)], ocr_reader.OCR_CACHE_HOURS)
-    if key_url in hit:
-        return hit[key_url]
-    got = ocr_reader.ocr_photos(pick)
-    if got is None:
-        return None
-    database.cache_photo_ocr(key_url, key, got[0], None, ocr_reader.OCR_CACHE_HOURS)
-    return got[0]
-
-
-def _zipper_of_item(it, urls: list[str]) -> str | None:
-    """出品のファスナーの色（先頭 _ZIP_PHOTOS 枚。写真URLごとに保存）。AI を呼べなければ None"""
-    import photo_reader
-    vals = []
-    for u in (urls or [it.image_url])[:_ZIP_PHOTOS]:
-        if not u:
-            continue
-        v = _attr_get(u, "zipper")
-        if v is None:
-            raw = photo_reader.download_bytes(u)
-            time.sleep(_DOWNLOAD_INTERVAL)
-            if raw is None:
+    brand_words = {_squash(b) for b in ([brand, e.get("brand", "")] + free_research.brand_queries(brand)
+                                        + list(model_extractor.brand_aliases(brand)))}
+    generic = {_squash(w) for w in _GENERIC_WORDS}
+    num_pats = number_patterns(e.get("numbers") or [])
+    out = []
+    for w in [e.get("name", "")] + list(e.get("words") or []):
+        for part in re.split(r"\s+", _norm_text(w)):
+            sq = _squash(part)
+            if (len(sq) < 2 or (sq.isascii() and len(sq) < 3) or sq in brand_words or sq in generic
+                    or match_number(part, num_pats) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):
                 continue
-            v = zipper_of_photo(raw)
-            if v is None:
-                return None
-            _attr_put(u, "zipper", v)
-        vals.append(v)
-    return _combine_zipper(vals) if vals else "不明"
+            if sq not in out:
+                out.append(sq)
+    return out
 
 
-def _verify(cands: list[dict], g: dict, page, scan_main, progress_note=None, should_stop=None) -> list[dict]:
-    """写真が似ている候補を、登録の型番・ファスナーの色で確かめる。残す候補を返す（cand に "checks" を足す）。
-    cand: {"item", "entry", "sim", "level"}"""
-    import ocr_reader
-    brand, entries = g["brand"], g["entries"]
-    num_entries = [e for e in entries if e.get("numbers")]
-    if not num_entries and not any(c["entry"].get("zipper") for c in cands):
-        return cands
-    cands.sort(key=lambda c: c["sim"], reverse=True)
-    top, rest = cands[:_CHECK_TOP], cands[_CHECK_TOP:]
-    for c in rest:
-        c["checks"] = [{"text": "候補が多いため型番・ファスナーは未確認", "ok": False}]
-    for c in top:
-        c["checks"] = []
-        c["num"] = ""
-    items = [c["item"] for c in top]
+def match_name(text: str, terms: list[str]) -> str:
+    t = _squash(text)
+    for w in terms:
+        if w in t:
+            return w
+    return ""
 
-    # 1) 型番: タイトル → 説明文 → 写真の文字
-    image_urls: dict = {}
-    if num_entries:
-        todo = []
-        for c in top:
-            st, e, n = _number_check(c["item"].title, brand, num_entries)
-            c["num"], c["num_entry"], c["num_value"], c["num_from"] = st, e, n, "タイトル"
-            if not st:
-                todo.append(c)
-        if todo and not (should_stop and should_stop()):
-            if progress_note:
-                progress_note(f"型番を確認中（説明文 {len(todo)}件）")
-            descs = scan_main.fetch_descriptions([c["item"] for c in todo], page, should_stop)
-            for c in todo:
-                st, e, n = _number_check(descs.get(c["item"].url, ""), brand, num_entries)
-                c["num"], c["num_entry"], c["num_value"], c["num_from"] = st, e, n, "説明文"
-            todo = [c for c in todo if not c["num"]]
-        if todo and ocr_reader.available() and not (should_stop and should_stop()):
-            if progress_note:
-                progress_note(f"型番を確認中（写真の文字 {len(todo)}件）")
-            image_urls.update(scan_main._get_image_urls([c["item"] for c in todo], page))
-            for c in todo:
-                if should_stop and should_stop():
-                    break
-                urls = image_urls.get(c["item"].url) or []
-                text = _ocr_text(c["item"].url, urls) if urls else None
-                st, e, n = _number_check(text or "", brand, num_entries)
-                c["num"], c["num_entry"], c["num_value"], c["num_from"] = st, e, n, "写真のタグ"
 
-    keep = []
-    for c in top:
-        if c.get("num") == "match":
-            c["entry"] = c["num_entry"]
-            c["level"] = "strong"
-            c["checks"].append({"text": f"型番一致 ✓ {c['num_value']}（{c['num_from']}）", "ok": True})
-            stats["num_match"] += 1
-            keep.append(c)
-            continue
-        if c.get("num") == "other" and c["entry"].get("numbers"):
-            stats["num_excluded"] += 1
-            print(f"    型番が違うので除外: {c['num_value']}（{c['num_from']}）{c['item'].title[:40]}")
-            continue
-        if c.get("num") == "other":
-            c["checks"].append({"text": f"型番 {c['num_value']}（登録に型番なし・要確認）", "ok": False})
-        keep.append(c)
+def has_excluded(text: str, words: list[str]) -> str:
+    t = _squash(text)
+    for w in words:
+        sq = _squash(w)
+        if sq and sq in t:
+            return w
+    return ""
 
-    # 2) ファスナーの色（型番で一致したものは見ない）
-    zip_todo = [c for c in keep if c["entry"].get("zipper") and c.get("num") != "match"]
-    if zip_todo:
-        ok, reason = ai_ready()
-        if not ok:
-            stats["zip_skipped"] += len(zip_todo)
-            print(f"    ファスナーの色の確認を省きました（{reason}）。写真が似ている出品はそのまま残します")
-            for c in zip_todo:
-                c["checks"].append({"text": "ファスナーは未確認（Mac内AIが使えません）", "ok": False})
-        else:
-            need = [c["item"] for c in zip_todo if c["item"].url not in image_urls]
-            if need:
-                image_urls.update(scan_main._get_image_urls(need, page))
-            out = []
-            for i, c in enumerate(zip_todo):
-                if should_stop and should_stop():
-                    break
-                if progress_note:
-                    progress_note(f"ファスナーの色を確認中（{i + 1}/{len(zip_todo)}・Mac内AI）")
-                want = c["entry"]["zipper"]
-                got = _zipper_of_item(c["item"], image_urls.get(c["item"].url) or [])
-                label = "金属色" if want == "金属" else want
-                if got is None:
-                    stats["zip_skipped"] += 1
-                    c["checks"].append({"text": "ファスナーは未確認（Mac内AIの応答なし）", "ok": False})
-                elif got == "不明":
-                    stats["zip_unknown"] += 1
-                    c["checks"].append({"text": "ファスナーの色は写真から不明（要確認）", "ok": False})
-                elif got != want:
-                    stats["zip_excluded"] += 1
-                    print(f"    ファスナーが{'金属色' if got == '金属' else got}なので除外: {c['item'].title[:40]}")
-                    c["drop"] = True
-                else:
-                    stats["zip_ok"] += 1
-                    c["checks"].append({"text": f"ファスナー {label} ✓", "ok": True})
-                out.append(c)
-            keep = [c for c in keep if not c.get("drop")]
-    return keep + rest
+
+def classify(title: str, desc: str, num_pats, terms: list[str]) -> tuple[str, str, str]:
+    """(段階 A/B/'' , 一致した文字, どこで 'タイトル'/'説明文')"""
+    for text, where in ((title, "タイトル"), (desc, "説明文")):
+        if text and num_pats:
+            hit = match_number(text, num_pats)
+            if hit:
+                return "A", hit, where
+    for text, where in ((title, "タイトル"), (desc, "説明文")):
+        if text and terms:
+            hit = match_name(text, terms)
+            if hit:
+                return "B", hit, where
+    return "", "", ""
+
+
+# 「年2桁＋季節＋番号」の形の型番なら何でも（登録した型番と違う型番が書かれた出品 = 別のモデル、を見分ける）
+_ANY_YEAR_NUMBER_RE = re.compile(r"(?<![A-Z])(?:TR)?[A-Z]{2,5}[\s\-]?\d{2}[\s\-]?[AS][\s\-]?\d{3,5}(?!\d)")
+
+
+def other_number(text: str, e: dict, num_pats) -> str:
+    """登録した型番が「年2桁＋季節＋番号」の形のとき、文の中の 同じ形の別の型番（登録した型番と合わないもの）。無ければ ''"""
+    if not any(_YEAR_NUMBER_RE.fullmatch(_number_core(n)) for n in (e.get("numbers") or [])):
+        return ""
+    for m in _ANY_YEAR_NUMBER_RE.finditer(_norm_text(text)):
+        if not match_number(m.group(0), num_pats):
+            return re.sub(r"[\s\-]", "", m.group(0))
+    return ""
+
+
+def _uses_words(e: dict) -> bool:
+    return bool(e.get("words") or e.get("numbers"))
+
+
+def search_queries(e: dict) -> list[str]:
+    """検索ワード＋型番（型番は末尾の -D 等を除いた形。重複なし）"""
+    out, seen = [], set()
+    for q in list(e.get("words") or []) + [_number_core(n) for n in (e.get("numbers") or [])]:
+        k = _squash(q)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(q.strip())
+    return out
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -964,12 +788,19 @@ def _verify(cands: list[dict], g: dict, page, scan_main, progress_note=None, sho
 # ──────────────────────────────────────────────────────────────────────────────
 
 def _groups(entries: list[dict]) -> list[dict]:
-    """同じ ブランド × 検索する言葉 のモデルは1回の検索でまとめて照合する"""
+    """同じ ブランド × 検索する言葉 のモデルは1回の検索でまとめて照合する。
+    検索ワード・型番があるモデルは1モデル1組で、その言葉で検索する（words=True）"""
     import my_list
     out: dict[tuple[str, str], dict] = {}
     for e in entries:
         src = {"name": e["brand"], "name_en": "", "aliases": []}
         brand = my_list.canonical_brand(src) or e["brand"]
+        if _uses_words(e):
+            out[("#words", e["id"])] = {"brand": brand, "query": " / ".join(search_queries(e)[:3]), "entries": [e],
+                                        "words": True,
+                                        "alias": {"_brand": brand, "name": e["brand"],
+                                                  "name_en": my_list.auto_name_en(src), "aliases": []}}
+            continue
         key = (brand, my_list.normalize_name(e.get("query") or ""))
         g = out.setdefault(key, {"brand": brand, "query": e.get("query") or "", "entries": [],
                                  "alias": {"_brand": brand, "name": e["brand"],
@@ -1016,7 +847,6 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     yahoo_shopping._descriptions.clear()
     database.init_db()
     _cache_init()
-    _attr_init()
     my_list.register_aliases([g["alias"] for g in groups])
     for g in groups:
         free_research.ensure_aliases(g["brand"])
@@ -1039,12 +869,15 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
                 if progress:
                     progress(i, len(groups), f"{g['brand']} {g['query']}".strip())
                 try:
-                    deals += _scan_group(page, g, settings, sources, i, len(groups), progress, should_stop,
-                                         scan_main, live)
+                    fn = _scan_words if g.get("words") else _scan_group
+                    deals += fn(page, g, settings, sources, i, len(groups), progress, should_stop, scan_main, live)
                 except Exception as e:
                     print(f"  [エラー] {g['brand']} {g['query']} を飛ばしました: {e}")
-            deals = scan_main._check_photo_conditions(deals, settings, page, len(groups),
-                                                      progress=progress, should_stop=should_stop, live=live)
+            # 検索ワード・型番で探した結果は、写真の傷・汚れ確認（利益額で落とす）を通さない（足切りは仕入れ上限で済ませている）
+            by_words = [d for d in deals if ((d.free_info or {}).get("registered") or {}).get("tier")]
+            rest = [d for d in deals if not ((d.free_info or {}).get("registered") or {}).get("tier")]
+            deals = scan_main._check_photo_conditions(rest, settings, page, len(groups),
+                                                      progress=progress, should_stop=should_stop, live=live) + by_words
             uniq: dict[str, Deal] = {}
             for d in deals:
                 if d.item.url not in uniq or d.estimated_profit > uniq[d.item.url].estimated_profit:
@@ -1057,16 +890,10 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
         stats["seconds"] = time.time() - started
         print(f"\n[登録モデル統計] 所要 {stats['seconds'] / 60:.1f}分 / 取得 {stats['searched']}件 → タイトルの条件に合う {stats['titled']}件 → "
               f"写真を照合 {stats['compared']}件（新しく取得 {stats['downloaded']}枚・保存済み {stats['cached']}枚・写真なし {stats['noimg']}件）→ "
-              f"一致 {stats['strong']}件・似ている（要確認） {stats['weak']}件 / 型番一致 {stats['num_match']}件・型番違いで除外 {stats['num_excluded']}件 / "
-              f"ファスナー ✓{stats['zip_ok']}件・違いで除外 {stats['zip_excluded']}件・不明 {stats['zip_unknown']}件・未確認 {stats['zip_skipped']}件")
-
-
-def _deal_for(it, e: dict, brand: str, commission, ship, min_profit):
-    import analyzer
-    market = MarketPrice(keyword=f"{brand} {e['name']}", avg_price=e["price"], median_price=e["price"],
-                         min_price=e["price"], max_price=e["price"], sample_count=0)
-    return analyzer.calculate_deal(it, market.keyword, market, commission_rate=commission,
-                                   shipping_cost=ship, min_profit=min_profit)
+              f"一致 {stats['strong']}件・似ている（要確認） {stats['weak']}件")
+        if stats.get("tier_A") or stats.get("tier_B") or stats.get("tier_C"):
+            print(f"[検索ワード・型番で探した結果] A 型番一致 {stats.get('tier_A', 0)}件・B モデル名一致 {stats.get('tier_B', 0)}件・"
+                  f"C 写真だけ似ている {stats.get('tier_C', 0)}件（利益の条件に合うもの）")
 
 
 def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, progress, should_stop,
@@ -1144,7 +971,8 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
             progress(index, total, f"{label}：写真を照合中（{done}/{n}）", n_search, n_search)
     vectors = _item_vectors(kept, should_stop, on_step)
     stats["compared"] += len(vectors)
-    cands = []
+    deals: list[Deal] = []
+    n_strong = n_weak = 0
     for it in kept:
         v = vectors.get(it.url)
         if v is None:
@@ -1156,29 +984,12 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
                 best_sim, best_e, best_file = s, e, file
         if best_e is None or best_sim < weak:
             continue
-        # 利益が出ない出品は確かめる前に外す（相場は登録モデルごと）
-        if _deal_for(it, best_e, brand, commission, ship, min_profit) is None:
-            continue
-        cands.append({"item": it, "entry": best_e, "sim": best_sim, "file": best_file,
-                      "level": "strong" if best_sim >= strong else "weak", "checks": []})
-
-    # 5) 型番・ファスナーの色で確かめる（登録に指定があるときだけ。似ている度の高い候補から _CHECK_TOP 件）
-    n_before = len(cands)
-    if cands:
-        def note(text):
-            if progress:
-                progress(index, total, f"{label}：{text}", n_search, n_search)
-        cands = _verify(cands, g, page, scan_main, note, should_stop)
-        if len(cands) != n_before:
-            print(f"  型番・ファスナーの確認: 写真が似ている {n_before}件 → {len(cands)}件")
-
-    deals: list[Deal] = []
-    n_strong = n_weak = 0
-    for c in cands:
-        it, best_e, best_sim, best_file, level = c["item"], c["entry"], c["sim"], c["file"], c["level"]
-        if best_file and not best_file.startswith(best_e["id"] + "_"):
-            best_file = (best_e.get("photos") or [{"file": ""}])[0]["file"]   # 型番で別の登録モデルに決まったとき
-        deal = _deal_for(it, best_e, brand, commission, ship, min_profit)
+        level = "strong" if best_sim >= strong else "weak"
+        market = MarketPrice(keyword=f"{brand} {best_e['name']}", avg_price=best_e["price"],
+                             median_price=best_e["price"], min_price=best_e["price"], max_price=best_e["price"],
+                             sample_count=0)
+        deal = analyzer.calculate_deal(it, market.keyword, market, commission_rate=commission,
+                                       shipping_cost=ship, min_profit=min_profit)
         if deal is None:
             continue
         if level == "strong":
@@ -1194,8 +1005,7 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
             "confidence": "高" if level == "strong" else "中",
             "gender": "", "genre_market": None, "model_market": None, "features": [],
             "registered": {"id": best_e["id"], "name": best_e["name"], "price": best_e["price"],
-                           "similarity": round(best_sim, 3), "level": level, "photo": best_file,
-                           "checks": c.get("checks") or []},
+                           "similarity": round(best_sim, 3), "level": level, "photo": best_file},
         }
         deals.append(deal)
         if live:
@@ -1206,3 +1016,528 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
     print(f"  写真が一致 {n_strong}件・似ている（要確認） {n_weak}件（利益の条件に合うもの）")
     print(f"  --> {len(deals)} 件の案件 [登録モデル]")
     return deals
+
+
+# 仕入れ上限（2026-11-30）: メルカリの売れ値の中央値 × 割合（既定 60%）。上限は「本体＋送料」の合計
+DEFAULT_BUY_RATIO = 0.60
+_MIN_SOLD = 3                 # 売り切れがこれ未満なら「相場データ不足」（登録した相場で計算）
+_ASSUMED_SHIP = 1000          # 送料が分からないときの仮の送料
+_SHIP_NEAR = 1.20             # 送料を調べるために商品ページを読むのは、本体が上限の 1.2倍以下の出品だけ
+_SHIP_TABLE = "model_ship_cache"
+_SHIP_CACHE_DAYS = 14
+
+
+def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list[str], exclude: list[str]) -> dict:
+    """そのモデルのメルカリ売り切れ（ログインなし）。検索ワード（無ければ型番）で取り、
+    型番かモデル名が合う売り切れだけで中央値を出す（色違い・年式違いも同じモデル）。
+    戻り値 {median, n, queries, enough, source: "sold"/"registered"}"""
+    import free_research
+    count = int(settings.get("free_sold_sample_count", 120))
+    hours = float(settings.get("price_cache_hours", 80))
+    queries = list(e.get("words") or []) or [_number_core(n) for n in (e.get("numbers") or [])]
+    seen, prices = set(), []
+    for q in queries:
+        try:
+            got = free_research._sold_items(page, q, count, hours)
+        except Exception as ex:
+            print(f"  [相場] 「{q}」の売り切れを取れませんでした: {ex}")
+            continue
+        for r in got:
+            url, title = r.get("url", ""), r.get("title", "")
+            if not url or url in seen or not r.get("price"):
+                continue
+            t = free_research._norm(title)
+            if _BAD_RE.search(t) or (exclude and has_excluded(title, exclude)):
+                continue
+            if not (match_number(title, num_pats) or match_name(title, terms)):
+                continue
+            seen.add(url)
+            prices.append(int(r["price"]))
+    summ = free_research.summarize(prices) if len(prices) >= _MIN_SOLD else None
+    if summ:
+        return {"median": summ["median"], "n": summ["n"], "q1": summ["q1"], "q3": summ["q3"],
+                "queries": queries, "enough": True, "source": "sold"}
+    return {"median": int(e["price"]), "n": len(prices), "queries": queries, "enough": False, "source": "registered"}
+
+
+def _ship_cache_init() -> None:
+    with database._conn() as conn:
+        conn.execute(f"""CREATE TABLE IF NOT EXISTS {_SHIP_TABLE} (
+            url TEXT PRIMARY KEY, fee INTEGER, payer TEXT NOT NULL, created_at TEXT NOT NULL)""")
+
+
+def _ship_cache_get(urls: list[str]) -> dict[str, tuple]:
+    out = {}
+    if not urls:
+        return out
+    since = datetime.fromtimestamp(time.time() - _SHIP_CACHE_DAYS * 86400).isoformat(timespec="seconds")
+    with database._conn() as conn:
+        for i in range(0, len(urls), 400):
+            chunk = urls[i:i + 400]
+            for r in conn.execute(f"SELECT url, fee, payer FROM {_SHIP_TABLE} WHERE created_at >= ? AND url IN "
+                                  f"({','.join('?' * len(chunk))})", [since] + chunk).fetchall():
+                out[r["url"]] = (r["fee"], r["payer"])
+    return out
+
+
+def _ship_cache_put(url: str, fee, payer: str) -> None:
+    with database._conn() as conn:
+        conn.execute(f"INSERT OR REPLACE INTO {_SHIP_TABLE} (url, fee, payer, created_at) VALUES (?, ?, ?, ?)",
+                     (url, fee, payer, _now()))
+
+
+def _page_shipping(it):
+    """商品ページを読んだときに控えた送料 → (円 or None, 負担 "込み"/"着払い"/"金額") 。分からなければ None"""
+    from scrapers import mercari as mercari_scraper, rakuma, trefac_fashion
+    if it.source == "mercari_cheap" and it.url in mercari_scraper._shipping:
+        p = mercari_scraper._shipping[it.url]
+        return (0, "込み") if p == "込み" else (None, "着払い")
+    if it.source == "rakuma" and it.url in rakuma._shipping:
+        p = rakuma._shipping[it.url]
+        return (0, "込み") if p == "込み" else (None, "着払い")
+    if it.source == "trefac" and it.url in trefac_fashion._shipping:
+        return (int(trefac_fashion._shipping[it.url]), "金額")
+    return None
+
+
+def fill_shipping(items: list, cap: int, page, should_stop=None) -> dict[str, tuple]:
+    """出品の送料 {url: (円 or None, 負担, 出品ページから分かったか)}。
+    ヤフオク・Yahoo!ショッピングは検索結果・既に読んだ商品ページの送料、Yahoo!フリマは全品送料込み。
+    メルカリ・ラクマ・トレファクは商品ページの「配送料の負担」「送料」（説明文を読んだときに控えたもの → 保存済み →
+    本体が上限の 1.2倍以下の出品だけ 新しく商品ページを読む）。ベクトルパークは商品ページに送料が無いので仮の送料"""
+    from scrapers import yahoo_auctions, mercari as mercari_scraper, rakuma, trefac_fashion
+    _ship_cache_init()
+    out: dict[str, tuple] = {}
+    cached = _ship_cache_get([it.url for it in items if it.source in ("mercari_cheap", "rakuma", "trefac")])
+    todo = []
+    for it in items:
+        if it.shipping is not None:                                   # Yahoo!ショッピング（商品ページの送料）
+            out[it.url] = (it.shipping, "金額", not it.postage_estimated)
+        elif it.source == "yahoo_flea":
+            out[it.url] = (0, "込み", True)
+        elif it.source == "yahoo_auctions" and it.url in yahoo_auctions._shipping:
+            out[it.url] = (yahoo_auctions._shipping[it.url], "金額", True)
+        elif it.source in ("mercari_cheap", "rakuma", "trefac"):
+            got = _page_shipping(it)
+            if got:
+                out[it.url] = (got[0], got[1], True)
+                _ship_cache_put(it.url, got[0], got[1])
+            elif it.url in cached:
+                fee, payer = cached[it.url]
+                out[it.url] = (fee, payer, True)
+            elif it.price <= cap * _SHIP_NEAR:
+                todo.append(it)
+    # 本体が上限に近い・下回る出品だけ、送料を調べるために商品ページを読む（取得間隔は説明文と同じ）
+    if todo:
+        t0 = time.time()
+        murls = [it.url for it in todo if it.source == "mercari_cheap"]
+        if murls and page is not None:
+            mercari_scraper.get_descriptions(page, murls)
+        for it in todo:
+            if should_stop and should_stop():
+                break
+            if it.source == "rakuma":
+                rakuma.get_description(it.url)
+                time.sleep(1)
+            elif it.source == "trefac":
+                trefac_fashion.get_description(it.url)
+                time.sleep(1)
+            got = _page_shipping(it)
+            if got:
+                out[it.url] = (got[0], got[1], True)
+                _ship_cache_put(it.url, got[0], got[1])
+        sec = time.time() - t0
+        stats["ship_fetch"] = stats.get("ship_fetch", 0) + len(todo)
+        stats["ship_seconds"] = stats.get("ship_seconds", 0.0) + sec
+        print(f"  [送料] 上限に近い {len(todo)}件の商品ページで送料を確認（{sec:.0f}秒）")
+    return out
+
+
+def _buy_total(it, ship: dict) -> tuple[int, int, str, bool]:
+    """(本体＋送料の合計, 送料, 送料の書き方, 出品ページで分かったか)。
+    送料込み = 0。着払いで金額が分からない・送料が分からない = 仮に ¥1,000"""
+    if it.shipping is not None:                                   # Yahoo!ショッピングは price に送料を含めている
+        known = not it.postage_estimated
+        note = ("送料無料（出品ページより）" if not it.shipping else
+                f"送料 ¥{it.shipping:,}（{'出品ページより' if known else '仮'}）")
+        return it.price, it.shipping, note, known
+    fee, payer, known = ship.get(it.url, (None, "", False))
+    if known and fee is not None:
+        note = "送料込み（出品ページより）" if fee == 0 and payer == "込み" else (
+            "送料無料（出品ページより）" if fee == 0 else f"送料 ¥{fee:,}（出品ページより）")
+        return it.price + fee, fee, note, True
+    if known and payer == "着払い":
+        return it.price + _ASSUMED_SHIP, _ASSUMED_SHIP, f"着払い・送料 ¥{_ASSUMED_SHIP:,}（仮）", False
+    return it.price + _ASSUMED_SHIP, _ASSUMED_SHIP, f"送料 ¥{_ASSUMED_SHIP:,}（仮）", False
+
+def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, progress, should_stop,
+                scan_main, live=None) -> list[Deal]:
+    """検索ワード・型番があるモデル（2026-11-30）: その言葉で仕入れ先を直接検索し、文字で同じモデルか決める。
+    A = 型番一致（タイトル・説明文。年式違い・色違いも同じモデル）/ B = モデル名一致 / C = 文字は合わないが写真が似ている。
+    写真の似ている度は 足切りではなく 並べる順（B・C）と C の判定だけに使う。
+    仕入れ上限 = メルカリ売れ値の中央値 × 割合（本体＋送料）。上限を超える定額の出品は消さずに over_cap の印を付ける。
+    オークションは今の値段で落とさず、入札上限（上限 − 送料）を出す"""
+    import analyzer
+    import free_research
+    import model_extractor
+    from scrapers import yahoo_flea_market
+
+    e = g["entries"][0]
+    brand = g["brand"]
+    strong = float(settings.get("model_match_strong", DEFAULTS["model_match_strong"]))
+    weak = min(strong, float(settings.get("model_match_weak", DEFAULTS["model_match_weak"])))
+    commission = settings["mercari_commission_rate"]
+    ship = settings["assumed_shipping_cost"]
+    per_source = settings["search_items_per_source"]
+    ratio = float(settings.get("model_buy_ratio") or DEFAULT_BUY_RATIO)
+    num_pats = number_patterns(e.get("numbers") or [])
+    terms = name_terms(e, brand)
+    exclude = list(e.get("exclude") or [])
+    queries = search_queries(e)
+    label = f"{brand} {e['name']}"
+    print(f"\n■ [{label}] 検索ワード・型番で探す（登録した相場 ¥{e['price']:,}）")
+    print(f"  検索する言葉 {len(queries)}個: {'、'.join(queries)}")
+    print(f"  モデル名として見る言葉: {'、'.join(terms) or '（なし）'} / 型番 {len(num_pats)}個（年式違いも一致）"
+          f"{' / 除外ワード: ' + '、'.join(exclude) if exclude else ''}")
+
+    # 0) 相場（メルカリ売れ値の中央値）と仕入れ上限
+    if progress:
+        progress(index, total, f"{label}：メルカリの売れ値を調べています", 0, 1)
+    mk = sold_market(page, e, brand, settings, num_pats, terms, exclude)
+    cap = int(mk["median"] * ratio)
+    pct = int(round(ratio * 100))
+    if mk["enough"]:
+        basis = f"メルカリ売れ値の中央値 ¥{mk['median']:,}（売り切れ {mk['n']}件）→ 仕入れ上限 ¥{cap:,}（送料込み・{pct}%）"
+    else:
+        basis = (f"相場データ不足（合う売り切れ {mk['n']}件）のため登録した相場 ¥{mk['median']:,} → 仕入れ上限 ¥{cap:,}"
+                 f"（送料込み・{pct}%）")
+    print(f"  [仕入れ上限] {basis}")
+    market_info = {"median": mk["median"], "n": mk["n"], "enough": mk["enough"], "source": mk["source"],
+                   "ratio": ratio, "cap": cap, "basis": basis}
+    if not isinstance(stats.get("markets"), list):
+        stats["markets"] = []
+    stats["markets"].append({"name": label, **market_info})
+    # 検索は売れ値まで取る（上限を超える出品も「上限を超えている」に残すため）
+    search_max = int(mk["median"])
+
+    # 1) 検索（仕入れ先 × 言葉）。同じ出品は URL で1件に。Yahoo!フリマが混雑（429）なら、少し待ってこの回は Yahoo!フリマを休む
+    fetchers = scan_main.source_fetchers(page, settings, search_max, 0, per_source, [], False)
+    fetchers = [(k, f) for k, f in fetchers if sources is None or k in sources]
+    n_search = len(fetchers) * len(queries)
+    items, seen, found_by = [], set(), {}
+    no = 0
+    for key, fetch in fetchers:
+        for q in queries:
+            if should_stop and should_stop():
+                return []
+            no += 1
+            if progress:
+                progress(index, total, f"{q}（{scan_main.SOURCE_LABELS[key]}）", no - 1, n_search)
+            got = fetch(q)
+            new = [it for it in got if it.url and it.url not in seen]
+            seen.update(it.url for it in new)
+            for it in new:
+                found_by[it.url] = q
+            print(f"  [{scan_main.SOURCE_LABELS[key]}] 「{q}」 {len(got)}件（新規 {len(new)}件）")
+            items += new
+            if key == "yahoo_flea" and yahoo_flea_market.last_status == 429:
+                print("  [Yahoo!フリマ] 混雑しているため（429）、30秒待って この回の Yahoo!フリマの検索をやめます")
+                time.sleep(30)
+                break
+            time.sleep(1)
+    stats["searched"] += len(items)
+
+    # 2) タイトル（偽物・箱だけ・「〜風」・除外ワードは除く）
+    like_re = free_research._brand_like_re(brand)
+    kept = []
+    for it in items:
+        t = free_research._norm(it.title)
+        if like_re.search(t) or _BAD_RE.search(t):
+            continue
+        if exclude and has_excluded(it.title, exclude):
+            stats["excluded"] += 1
+            continue
+        kept.append(it)
+    rejected = rejected_urls(e["id"])
+    if rejected:
+        n0 = len(kept)
+        kept = [it for it in kept if it.url not in rejected]
+        stats["rejected_skip"] = stats.get("rejected_skip", 0) + (n0 - len(kept))
+        print(f"  「違う」を押した出品 {n0 - len(kept)}件を除きました（記録 {len(rejected)}件）")
+    kept = scan_main.fill_shopping_postage(kept, settings, should_stop)
+    stats["titled"] += len(kept)
+    print(f"  タイトルの条件に合う出品 {len(kept)}件 / 取得 {len(items)}件")
+    if not kept:
+        return []
+
+    # 3) 文字で判定: タイトル → （型番が無ければ）説明文
+    info: dict[str, dict] = {}
+    for it in kept:
+        tier, hit, where = classify(it.title, "", num_pats, terms)
+        info[it.url] = {"tier": tier, "hit": hit, "where": where}
+    need_desc = [it for it in kept if info[it.url]["tier"] != "A"]
+    need_desc.sort(key=lambda it: info[it.url]["tier"] != "B")   # 上限があるので、タイトルにモデル名がある出品を先に
+    need_desc = need_desc[:_DESC_MAX]
+    descs = {}
+    if need_desc:
+        if progress:
+            progress(index, total, f"{label}：説明文で型番を確認中（{len(need_desc)}件）", n_search, n_search)
+        descs = scan_main.fetch_descriptions(need_desc, page, should_stop)
+        stats["desc_read"] += len(need_desc)
+    out_items = []
+    for it in kept:
+        d = descs.get(it.url, "") or ""
+        if d and exclude and has_excluded(d, exclude):
+            stats["excluded"] += 1
+            continue
+        if d and info[it.url]["tier"] != "A":
+            tier, hit, where = classify(it.title, d, num_pats, terms)
+            if tier and (tier == "A" or not info[it.url]["tier"]):
+                info[it.url] = {"tier": tier, "hit": hit, "where": where}
+        # 型番が合わない出品は、タイトルか説明文にブランド名があるものだけ（検索の言葉が説明文にあるだけの別ブランドを除く）
+        if info[it.url]["tier"] != "A" and not (model_extractor.has_brand(it.title, brand)
+                                                or (d and model_extractor.has_brand(d, brand))):
+            continue
+        out_items.append(it)
+    kept = out_items
+
+    # 送料（本体＋送料で上限と比べる）
+    ship_map = fill_shipping(kept, cap, page, should_stop)
+
+    # 4) 写真の似ている度（足切りにはしない。B・C の並び順と C の判定に使う）
+    refs = [(file, v) for file, v in _entry_vectors(e)]
+    vectors = {}
+    if refs:
+        def on_step(done, n):
+            if progress:
+                progress(index, total, f"{label}：写真を比べています（{done}/{n}）", n_search, n_search)
+        vectors = _item_vectors(kept, should_stop, on_step)
+        stats["compared"] += len(vectors)
+
+    deals: list[Deal] = []
+    counts = {"A": 0, "B": 0, "C": 0}
+    n_over = 0
+    for it in kept:
+        inf = info[it.url]
+        best_sim, best_file = -1.0, (refs[0][0] if refs else "")
+        v = vectors.get(it.url)
+        if v is not None:
+            for file, rv in refs:
+                s = similarity(v, rv)
+                if s > best_sim:
+                    best_sim, best_file = s, file
+        tier = inf["tier"]
+        if not tier:
+            if best_sim < weak:
+                continue
+            # 写真が似ていても、別のモデルの型番（タトラスの MTA17A4289 等）が書かれていれば別物
+            if other_number(it.title + "\n" + (descs.get(it.url, "") or ""), e, num_pats):
+                stats["c_other_number"] = stats.get("c_other_number", 0) + 1
+                continue
+            tier, inf = "C", {"tier": "C", "hit": "", "where": ""}
+        stats[f"cand_{tier}"] += 1
+        market = MarketPrice(keyword=label, avg_price=mk["median"], median_price=mk["median"], min_price=mk["median"],
+                             max_price=mk["median"], sample_count=mk["n"])
+        # 足切りは仕入れ上限で行う（利益額の条件では落とさない）
+        deal = analyzer.calculate_deal(it, market.keyword, market, commission_rate=commission,
+                                       shipping_cost=ship, min_profit=-10**9)
+        if deal is None:
+            continue
+        total_buy, buy_ship, ship_note, ship_known = _buy_total(it, ship_map)
+        stats["ship_actual" if ship_known else "ship_assumed"] = stats.get("ship_actual" if ship_known else "ship_assumed", 0) + 1
+        auction = bool(it.is_auction)
+        bid_cap = cap - buy_ship if auction else None
+        over = (not auction) and total_buy > cap
+        n_over += over
+        if not over:
+            counts[tier] += 1
+        level = "strong" if best_sim >= strong else ("weak" if best_sim >= weak else "none")
+        deal.brand = brand
+        deal.model = inf["hit"] if tier == "A" else ""
+        deal.category = e["name"]
+        deal.search_keyword = found_by.get(it.url, label)
+        deal.free_info = {
+            "mode": "model", "basis": "registered", "confidence": _TIER_CONF[tier],
+            "gender": "", "genre_market": None, "model_market": None, "features": [],
+            "registered": {"id": e["id"], "name": e["name"], "price": mk["median"],
+                           "registered_price": e["price"],
+                           "similarity": round(best_sim, 3) if best_sim >= 0 else None, "level": level,
+                           "photo": best_file, "tier": tier, "tier_label": TIER_LABELS[tier],
+                           "matched": inf["hit"], "matched_in": inf["where"],
+                           "found_by": found_by.get(it.url, ""),
+                           "market": market_info, "cap": cap, "buy_total": total_buy, "buy_shipping": buy_ship,
+                           "shipping_note": ship_note, "shipping_known": ship_known, "auction": auction, "bid_cap": bid_cap, "over_cap": over},
+        }
+        deals.append(deal)
+        if live:
+            live.deal(deal)
+    for k in counts:
+        stats[f"tier_{k}"] += counts[k]
+    stats["over_cap"] = stats.get("over_cap", 0) + n_over
+
+    def order(d):
+        r = d.free_info["registered"]
+        end = d.item.end_time or 10**12
+        # 段階 → 定額（似ている度の高い順・安い順）→ オークション（終わるのが早い順）
+        return ("ABC".index(r["tier"]), r["auction"], end if r["auction"] else 0,
+                -(r["similarity"] or 0), r["buy_total"])
+    deals.sort(key=order)
+    print(f"  上限内: A 型番一致 {counts['A']}件・B モデル名一致 {counts['B']}件・C 写真だけ似ている {counts['C']}件"
+          f" / 上限を超えている {n_over}件")
+    print(f"  --> {len(deals)} 件 [登録モデル・検索ワード]")
+    return deals
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 「違う」の記録（model_feedback.json。この Mac だけ・git 管理外）と 除外ワードの候補（2026-11-30）
+# 形: {"version": 1, "items": [{model_id, model, url, title, source, date, tier, matched, found_by}]}
+# 後で先生に送る・まとめるときにそのまま使えるよう、1件ずつ平らな形で持つ
+# ──────────────────────────────────────────────────────────────────────────────
+
+FEEDBACK_PATH = os.path.join(BASE_DIR, "model_feedback.json")
+# 除外ワードの候補に出さない言葉（どの出品にもある言葉）。「ベスト」「コート」「キッズ」などの別アイテムの言葉は候補に出す
+_FB_STOP = {"ダウン", "ダウンジャケット", "ジャケット", "アウター", "ブルゾン", "メンズ", "レディース", "ウール", "DOWN", "JACKET",
+            "MENS", "LADIES", "WOOL", "中古", "美品", "極美品", "超美品", "良品", "正規品", "本物", "送料無料", "即決", "サイズ", "SIZE",
+                             "ブラック", "ネイビー", "グレー", "ベージュ", "ホワイト", "カーキ", "ブラウン", "黒", "紺", "白",
+                             "大きいサイズ", "人気", "定番", "希少", "国内正規品", "タグ付き", "ITALY", "イタリア"}
+
+
+def _fb_load() -> dict:
+    with _lock:
+        try:
+            with open(FEEDBACK_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+        except Exception:
+            try:
+                os.replace(FEEDBACK_PATH, FEEDBACK_PATH + ".broken-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+            except OSError:
+                pass
+            data = {}
+        data.setdefault("version", 1)
+        data.setdefault("items", [])
+        return data
+
+
+def _fb_save(data: dict) -> None:
+    with _lock:
+        tmp = FEEDBACK_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, FEEDBACK_PATH)
+
+
+def add_feedback(fields: dict) -> dict:
+    """「違う」を押した出品を記録する（同じモデル・同じURLは1件）"""
+    with _lock:
+        reg = load()
+        e = _find(reg, str(fields.get("model_id") or ""))
+        url = str(fields.get("url") or "").strip()
+        if not re.match(r"^https?://", url) or len(url) > 500:
+            raise ValueError("出品のURLが分かりません")
+        data = _fb_load()
+        if not any(x["model_id"] == e["id"] and x["url"] == url for x in data["items"]):
+            data["items"].append({
+                "model_id": e["id"], "model": f"{e['brand']} {e['name']}",
+                "url": url, "title": str(fields.get("title") or "")[:200], "source": str(fields.get("source") or "")[:40],
+                "date": _now(), "tier": str(fields.get("tier") or "")[:2], "matched": str(fields.get("matched") or "")[:60],
+                "found_by": str(fields.get("found_by") or "")[:60]})
+            _fb_save(data)
+        return feedback_summary(e["id"])
+
+
+def remove_feedback(model_id: str, url: str) -> dict:
+    with _lock:
+        data = _fb_load()
+        data["items"] = [x for x in data["items"] if not (x["model_id"] == model_id and x["url"] == url)]
+        _fb_save(data)
+        return feedback_summary(model_id)
+
+
+def rejected_urls(model_id: str) -> set[str]:
+    return {x["url"] for x in _fb_load()["items"] if x["model_id"] == model_id}
+
+
+def _fb_tokens(title: str) -> set[str]:
+    """タイトル → 言葉（空白・記号で区切る。数字だけ・1文字・サイズ表記は除く）"""
+    t = _norm_text(title)
+    out = set()
+    for w in re.split(r"[\s/／|｜,、。・【】\[\]()（）「」『』!！?？★☆◆◇■□●○♪#＃:：+＋~〜]+", t):
+        w = w.strip("-_.")
+        if len(w) < 2 or re.fullmatch(r"[\d\-.]+|[SML]{1,3}|X{0,3}[SL]|\d+(?:CM|号)?|SIZE\d*|サイズ\d*", w):
+            continue
+        out.add(w)
+    return out
+
+
+def exclude_suggestions(e: dict, items: list[dict] | None = None) -> list[dict]:
+    """「違う」の出品の2件以上に出てくる言葉のうち、検索ワード・モデル名・型番・ブランド名・除外ワードに無いもの。
+    [{word, count}]（多い順・10個まで）。自動では足さない（画面の［追加］で足す）"""
+    import free_research
+    import model_extractor
+    if items is None:
+        items = [x for x in _fb_load()["items"] if x["model_id"] == e["id"]]
+    if len(items) < 2:
+        return []
+    known = {_squash(w) for w in _FB_STOP}
+    for w in ([e.get("brand", ""), e.get("name", "")] + list(e.get("words") or []) + list(e.get("exclude") or [])
+              + free_research.brand_queries(e.get("brand", "")) + list(model_extractor.brand_aliases(e.get("brand", "")))):
+        known.add(_squash(w))
+        known.update(_squash(p) for p in re.split(r"\s+", _norm_text(w)))
+    terms = name_terms(e, e.get("brand", ""))
+    pats = number_patterns(e.get("numbers") or [])
+    cnt: dict[str, int] = {}
+    for x in items:
+        for w in _fb_tokens(x.get("title", "")):
+            sq = _squash(w)
+            if (not sq or sq in known or any(t in sq for t in terms) or match_number(w, pats)
+                    or model_extractor.has_brand(w, e.get("brand", ""))):
+                continue
+            cnt[w] = cnt.get(w, 0) + 1
+    return [{"word": w, "count": n} for w, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])) if n >= 2][:10]
+
+
+def feedback_summary(model_id: str) -> dict:
+    data = _fb_load()
+    items = [x for x in data["items"] if x["model_id"] == model_id]
+    e = next((x for x in load()["entries"] if x["id"] == model_id), None)
+    return {"model_id": model_id, "count": len(items), "suggest": exclude_suggestions(e, items) if e else []}
+
+
+# ── メルカリの売り切れ写真から登録写真を足す（売り切れ一覧のサムネイルを並べて選ぶ）──────────────
+def sold_photos(entry_id: str, limit: int = 30) -> list[dict]:
+    """そのモデルの検索ワード（無ければ ブランド＋モデル名）のメルカリ売り切れのうち、型番かモデル名が合うもの。
+    [{url, title, price, image}]（image はメルカリの写真URL。download_mercari_photos で取り込める形）"""
+    import free_research
+    from playwright.sync_api import sync_playwright
+    from scrapers import mercari as mercari_scraper
+    e = _find(load(), entry_id)
+    brand = e["brand"]
+    terms = name_terms(e, brand)
+    pats = number_patterns(e.get("numbers") or [])
+    queries = list(e.get("words") or []) or [f"{brand} {e['name']}"]
+    database.init_db()
+    free_research._cache_init()
+    out, seen = [], set()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = mercari_scraper.new_page(browser)
+            for q in queries[:3]:
+                for r in free_research._sold_items(page, q, 60, 80):
+                    m = re.search(r"/item/(m\d{6,})", r.get("url", ""))
+                    if not m or m.group(1) in seen:
+                        continue
+                    title = r.get("title", "")
+                    if _BAD_RE.search(title) or not (match_number(title, pats) or match_name(title, terms)):
+                        continue
+                    seen.add(m.group(1))
+                    out.append({"url": f"https://jp.mercari.com/item/{m.group(1)}", "title": title[:120],
+                                "price": r.get("price"),
+                                "image": f"https://static.mercdn.net/item/detail/orig/photos/{m.group(1)}_1.jpg"})
+                    if len(out) >= limit:
+                        return out
+        finally:
+            browser.close()
+    return out

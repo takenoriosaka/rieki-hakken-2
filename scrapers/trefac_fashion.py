@@ -16,6 +16,12 @@ from models import Item
 
 _SEARCH_URL = "https://www.trefac.jp/store/tcpsb/"
 _MAX_PAGES = 3  # 1ページあたり約90件取得できるため、通常は1ページで count に達する
+_PER_PAGE = 90
+
+
+def _max_pages(count: int) -> int:
+    """読むページ数の上限。取得件数が多い（〜300件）ときは足りる分まで増やす"""
+    return max(_MAX_PAGES, -(-count // _PER_PAGE))
 # 検索画面の「在庫あり」。指定なしは「在庫なし含む」（step=all）と同じ件数になり、在庫ありの後ろに
 # 売り切れ（SOLD OUT）が並ぶ。2026-10 にログインなしで確認: 「タトラス」で指定なし 1,286件 → step=1 で 592件、
 # 指定なしの 8ページ目は 90件すべて SOLD OUT、step=1 の最終ページ（7ページ目・52件）に SOLD OUT は 0件
@@ -53,7 +59,8 @@ def get_cheap_listings(
 
     try:
         items: list[Item] = []
-        for page in range(1, _MAX_PAGES + 1):
+        max_pages = _max_pages(count)
+        for page in range(1, max_pages + 1):
             params = {"srchword": keyword, **_IN_STOCK_ONLY}
             if page > 1:
                 params["key"] = page
@@ -67,7 +74,7 @@ def get_cheap_listings(
 
             if len(items) >= count:
                 break
-            if page < _MAX_PAGES:
+            if page < max_pages:
                 time.sleep(1)  # 丁寧なアクセス間隔（robots.txt上はSemrushBot限定の制限のみ）
 
         return items[:count]
@@ -93,6 +100,10 @@ def get_description(url: str) -> str | None:
         imgs = _parse_images(soup)
         if imgs:
             _image_urls[url] = imgs
+        # 送料（登録モデルの仕入れ上限に使う。「送料 ¥650（税込）」。同じページのついでに控える）
+        m = re.search(r"送料\s*[¥￥]\s*([\d,]+)", soup.get_text(" ", strip=True))
+        if m:
+            _shipping[url] = int(m.group(1).replace(",", ""))
         el = soup.select_one(".gddescription_detail")
         return el.get_text("\n", strip=True) if el else None
     except Exception as e:
@@ -103,6 +114,8 @@ def get_description(url: str) -> str | None:
 # 説明文の取得時に同じページから取った商品写真のURL（商品URL → 写真URLの一覧）。
 # 写真から型番を読む機能（photo_reader）用
 _image_urls: dict[str, list[str]] = {}
+# 商品ページの送料（商品URL → 円）
+_shipping: dict[str, int] = {}
 
 
 def get_image_urls(url: str) -> list[str] | None:

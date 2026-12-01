@@ -8,7 +8,9 @@ const SOURCE_ICONS = { yahoo_auctions: '🔨', mercari_cheap: '🛍️', sekaist
 const SOURCE_DESC = { yahoo_auctions: '入札形式・即決の両方', mercari_cheap: 'メルカリの安い出品', sekaist: '', vector_park: 'ブランド買取店の販売', trefac: 'リユース店の通販', rakuma: 'フリマアプリ', yahoo_flea: 'フリマアプリ', yahoo_shopping: 'ストアの中古（送料込みで計算）' };
 const GENRE_ICONS = { '時計': '⌚', 'ダウン': '🧥', 'サングラス': '🕶️', 'アクセサリー': '💍', 'ジュエリー': '💍', 'スカーフ': '🧣', 'バッグ': '👜', '財布': '👛', 'その他': '🏷️', 'セットアップ・スーツ': '🤵', 'ジャケット': '🧥', 'コート': '🧥', 'ダウン・中綿': '🧥', 'トップス': '👕', 'ボトムス': '👖', 'ワンピース': '👗', '靴': '👞', '小物': '🧣', 'その他アウター': '🧥', 'ネクタイ': '👔' };
 const HOUR_OPTIONS = [['', '指定なし'], ['3', '3時間'], ['6', '6時間'], ['12', '12時間'], ['24', '24時間'], ['72', '3日']];
-const PER_SOURCE_PRESETS = [[20, '少なめ'], [50, '普通'], [80, '多め']];
+// 取得件数（仕入れ先1か所あたり）の選択肢。サーバー側の上限も 300件（app.py / my_list.py / free_research.py）
+// 50〜300件の50刻み6択（既定は50件）。以前の 20件・80件 などの保存値は snapPerSource で近いボタンに合わせる
+const PER_SOURCE_PRESETS = [[50, '少なめ'], [100, '普通'], [150, '多め'], [200, 'もっと'], [250, 'たっぷり'], [300, '最大']];
 
 // 旧ジャンル名 → 現在のジャンル名（localStorage や前回結果に旧名が残っていても新しい名前で扱う）
 const CATEGORY_RENAMES = { 'ジュエリー': 'アクセサリー' };
@@ -22,12 +24,13 @@ const state = {
   model_numbers: new Set(),  // "ブランド|型番"
   sources: new Set(),
 };
-const cond = { min_profit: 3000, min_roi: 0, auction_hours: '', auction_only: false, per_source: 20, free_numbers: '', photo_check: false, photo_ocr: true, photo_local: true, yahoo_shopping_new: false };
+const cond = { min_profit: 3000, min_roi: 0, auction_hours: '', auction_only: false, per_source: 50, free_numbers: '', photo_check: false, photo_ocr: true, photo_local: true, yahoo_shopping_new: false };
 
 let currentStep = 1;
 let RESULTS = [];
 let LAST = null;               // 直近のステータス（結果つき）
 let currentSort = 'profit';
+let sortChosen = false;   // 自分で並べ方を選んだか（選んでいなければ、登録モデルの結果は「一致の強さ」順）
 let filterSource = '';
 let filterGenre = '';
 let filterConf = '';
@@ -463,7 +466,7 @@ document.addEventListener('click', e => {
   const ps = e.target.closest('[data-per]');
   if (ps) { cond.per_source = Number(ps.dataset.per); saveState(); renderStep(); return; }
   const so = e.target.closest('#sortSeg [data-sort]');
-  if (so) { currentSort = so.dataset.sort; renderResults(); return; }
+  if (so) { currentSort = so.dataset.sort; sortChosen = true; renderResults(); return; }
   const fs = e.target.closest('[data-fsource]');
   if (fs) { filterSource = fs.dataset.fsource; renderResults(); return; }
   const fc = e.target.closest('[data-fconf]');
@@ -474,6 +477,10 @@ document.addEventListener('click', e => {
   if (fm) { filterMark = fm.dataset.fmark; renderResults(); return; }
   const mk = e.target.closest('[data-mark]');
   if (mk) { toggleMark(mk.dataset.url, mk.dataset.mark); return; }
+  const rj = e.target.closest('[data-reject]');
+  if (rj) { rejectDeal(rj.dataset.reject); return; }
+  const ur = e.target.closest('[data-unreject]');
+  if (ur) { undoReject(ur.dataset.unreject, ur.dataset.mid); return; }
 });
 
 document.addEventListener('toggle', e => {
@@ -572,7 +579,7 @@ function snapHours(v) {
 }
 function snapPerSource(v) {
   const n = Number(v);
-  if (!isFinite(n) || n <= 0) return OPTIONS.defaults.per_source || 20;
+  if (!isFinite(n) || n <= 0) return snapPerSource(OPTIONS.defaults.per_source || 50);
   return PER_SOURCE_PRESETS.map(p => p[0]).reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a));
 }
 
@@ -1020,6 +1027,42 @@ async function loadMarks() {
   try { const d = await (await fetch('/api/marks')).json(); if (d.ok && d.marks) MARKS = d.marks; } catch (e) { /* 印なしで続ける */ }
 }
 function markOf(url) { return MARKS[url] || {}; }
+const REJECTED = new Set();   // 「違う」を押した出品（モデルID|URL）
+function isRejected(d) {
+  const r = d.free_info && d.free_info.registered;
+  return !!(r && r.id && REJECTED.has(r.id + '|' + d.url));
+}
+async function rejectDeal(url) {
+  const d = (RESULTS || []).find(x => x.url === url);
+  const r = d && d.free_info && d.free_info.registered;
+  if (!r) return;
+  REJECTED.add(r.id + '|' + url);
+  renderResults();
+  try {
+    const res = await (await fetch('/api/models/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_id: r.id, url, title: d.title, source: d.source, tier: r.tier, matched: r.matched, found_by: r.found_by }) })).json();
+    if (res.models && typeof MR !== 'undefined') MR = res.models;
+    showToastLine(res.ok ? `「違う」を記録しました（このモデルで ${res.feedback.count}件）。次のリサーチから出しません。` : (res.error || '記録できませんでした'), url, r.id);
+  } catch (err) { showToastLine('サーバーに接続できないため、記録できませんでした'); }
+}
+async function undoReject(url, id) {
+  REJECTED.delete(id + '|' + url);
+  renderResults();
+  try {
+    const res = await (await fetch('/api/models/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_id: id, url, undo: true }) })).json();
+    if (res.models && typeof MR !== 'undefined') MR = res.models;
+  } catch (err) { /* 次のリサーチで直る */ }
+  showToastLine('取り消しました');
+}
+function showToastLine(text, url, id) {
+  const el = $('rejectLine');
+  if (!el) return;
+  el.innerHTML = esc(text) + (url ? ` <button type="button" class="ghost-btn ml-small" data-unreject="${esc(url)}" data-mid="${esc(id)}">取り消す</button>` : '');
+  el.hidden = false;
+  clearTimeout(showToastLine.t);
+  showToastLine.t = setTimeout(() => { el.hidden = true; }, 8000);
+}
 async function toggleMark(url, kind) {
   if (!url || !['star', 'seen'].includes(kind)) return;
   const before = { ...markOf(url) };
@@ -1083,8 +1126,11 @@ function renderResults() {
   const confCounts = all.reduce((m, r) => { const c = r.free_info && r.free_info.confidence; if (c) m[c] = (m[c] || 0) + 1; return m; }, {});
   $('confFilterRow').hidden = !Object.keys(confCounts).length;
   if (filterConf && !confCounts[filterConf]) filterConf = '';
+  const hasTier = all.some(r => r.free_info && r.free_info.registered && r.free_info.registered.tier);
+  if (!sortChosen) currentSort = hasTier ? 'tier' : 'profit';
+  const confLabel = { 高: 'A 型番一致', 中: 'B モデル名一致', 低: 'C 写真だけ似ている' };
   $('confFilter').innerHTML = chip('data-fconf', '', 'すべて', all.length, filterConf) +
-    ['高', '中', '低'].filter(k => confCounts[k]).map(k => chip('data-fconf', k, `確かさ ${k}`, confCounts[k], filterConf)).join('');
+    ['高', '中', '低'].filter(k => confCounts[k]).map(k => chip('data-fconf', k, hasTier ? confLabel[k] : `確かさ ${k}`, confCounts[k], filterConf)).join('');
   $('sourceFilter').innerHTML = chip('data-fsource', '', 'すべて', all.length, filterSource) +
     Object.keys(srcCounts).map(k => chip('data-fsource', k, `${SOURCE_ICONS[k] || ''} ${SOURCE_LABELS[k] || k}`, srcCounts[k], filterSource)).join('');
   $('genreFilter').innerHTML = chip('data-fgenre', '', 'すべて', all.length, filterGenre) +
@@ -1099,9 +1145,13 @@ function renderResults() {
   const items = all
     .filter(r => (!filterSource || r.source === filterSource) && (!filterGenre || r.category === filterGenre)
       && (!filterConf || (r.free_info && r.free_info.confidence === filterConf))
-      && (filterMark !== 'star' || markOf(r.url).star) && (!hideSeen || !markOf(r.url).seen))
+      && (filterMark !== 'star' || markOf(r.url).star) && (!hideSeen || !markOf(r.url).seen) && !isRejected(r))
     .sort((a, b) => {
       if (currentSort === 'roi') return b.roi_percent - a.roi_percent;
+      if (currentSort === 'tier') {
+        const ta = tierKey(a), tb = tierKey(b);
+        return ta[0] - tb[0] || tb[1] - ta[1] || b.estimated_profit - a.estimated_profit;
+      }
       if (currentSort === 'remain') {
         const ra = remainSeconds(a), rb = remainSeconds(b);
         if (ra === null && rb === null) return b.estimated_profit - a.estimated_profit;
@@ -1133,7 +1183,59 @@ function renderResults() {
     container.innerHTML = `<div class="empty"><div class="empty-title">この絞り込みに当てはまる商品はありません</div>${hideSeen || filterMark ? '<div class="empty-text">「印」の「すべて」を選ぶか、「見たものを隠す」のチェックを外すと表示されます。</div>' : ''}</div>`;
     return;
   }
-  container.innerHTML = items.map(d => {
+  // 登録モデル（検索ワード・型番）の結果は「一致の強さ」順のとき A / B / C の見出しで分ける
+  if (hasTier && currentSort === 'tier') {
+    const over = items.filter(d => d.free_info && d.free_info.registered && d.free_info.registered.over_cap);
+    const main = items.filter(d => !over.includes(d));
+    const mk = tierMarket(items);
+    container.innerHTML = (mk ? `<div class="tier-market">💴 ${esc(mk.basis)}</div>` : '') + ['A', 'B', 'C', ''].map(t => {
+      const group = main.filter(d => { const r = d.free_info && d.free_info.registered; return ((r && r.tier) || '') === t; });
+      if (!group.length) return '';
+      const head = TIER_HEADS[t] || ['その他', ''];
+      return `<div class="tier-head tier-head-${esc(t || 'X')}"><h3>${esc(head[0])} <span class="tier-count">${group.length}件</span></h3>${head[1] ? `<p>${esc(head[1])}</p>` : ''}</div>` +
+        group.map(cardHtml).join('');
+    }).join('') + (over.length ? `<details class="over-cap"><summary>上限を超えている <span class="tier-count">${over.length}件</span>
+        <small>本体＋送料が仕入れ上限より高い出品（値下げを待つなら参考に）</small></summary>
+        <div class="card-grid">${over.map(cardHtml).join('')}</div></details>` : '');
+    return;
+  }
+  container.innerHTML = items.map(cardHtml).join('');
+}
+
+// 登録モデルの段階の見出し（見出し・ひとこと説明）
+const TIER_HEADS = {
+  A: ['A 型番一致', '商品名か説明文の型番が、登録した型番と同じ（年式・色違いも含む）。いちばん確か。'],
+  B: ['B モデル名一致', '商品名か説明文にモデル名がある。写真が似ている順。'],
+  C: ['C 写真だけ似ている', '型番もモデル名も書かれていないが、写真が似ている。別の商品のこともあるので写真で確かめてください。'],
+};
+// 仕入れ上限の根拠（モデルが1つだけのときに上に1行出す。複数のときは各カードに出す）
+function tierMarket(items) {
+  const ms = new Map();
+  items.forEach(d => { const r = d.free_info && d.free_info.registered; if (r && r.market) ms.set(r.id, r.market); });
+  return ms.size === 1 ? [...ms.values()][0] : null;
+}
+// 仕入れ上限・入札上限の1行
+function capLine(r, d) {
+  if (r.cap == null) return '';
+  if (r.auction) {
+    const end = d.end_time ? new Date(d.end_time * 1000) : null;
+    const endText = end ? `　終了 ${end.getMonth() + 1}/${end.getDate()} ${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}` : '';
+    return `<div class="cap-line">入札上限 <b>${yen(r.bid_cap)}</b>（上限 ${yen(r.cap)} から${esc(r.shipping_note || '送料')}を引いた額。今の値段 ${yen(d.purchase_price)}）${endText}</div>`;
+  }
+  const diff = r.buy_total - r.cap;
+  return `<div class="cap-line ${r.over_cap ? 'over' : ''}">本体＋送料 <b>${yen(r.buy_total)}</b>（${esc(r.shipping_note || '')}）　仕入れ上限 ${yen(r.cap)}${r.over_cap ? `　<b>上限を ${yen(diff)} 超えています</b>` : `　あと ${yen(-diff)} 余裕`}</div>`;
+}
+// 一致した理由（ふつうの言葉で1行）
+function tierReason(r) {
+  const parts = [];
+  if (r.tier === 'A') parts.push(`型番 ${r.matched} が一致${r.matched_in === '説明文' ? '（説明文）' : ''}`);
+  else if (r.tier === 'B') parts.push(`${r.matched_in || 'タイトル'}に『${r.matched}』`);
+  else parts.push('型番・モデル名の記載なし');
+  if (r.similarity != null) parts.push(`写真の似ている度 ${Number(r.similarity).toFixed(2)}`);
+  return parts.join('　／　');
+}
+
+function cardHtml(d) {
     const srcLabel = SOURCE_LABELS[d.source] || d.source;
     const tier = profitTier(d.estimated_profit);
     const img = d.image_url
@@ -1159,14 +1261,22 @@ function renderResults() {
       (freeCats.length ? `&category_id=${freeCats.join(',')}` : '');
     const mercariTitle = `メルカリで『${mercariText}』を売り切れ・新しい順で検索`;
     const kindSearchUrl = `https://shop.kind.co.jp/search?q=${encodeURIComponent(searchText)}`;  // 手動で開くだけ（ツールからは取得しない）
-    return `
-    <article class="card${markOf(d.url).seen ? ' is-seen' : ''}${markOf(d.url).star ? ' is-star' : ''}">
-      <a class="card-media" href="${esc(d.url)}" target="_blank" rel="noopener">
+    const reg = d.free_info && d.free_info.registered && d.free_info.registered.tier ? d.free_info.registered : null;
+    const media = reg
+      ? `<div class="cmp-pair">
+          <figure class="cmp-fig">${reg.photo ? `<img class="cmp-img" src="/api/models/photo/${encodeURIComponent(reg.photo)}" alt="登録した写真" loading="lazy">` : '<div class="cmp-img noimg">📷</div>'}<figcaption>登録した写真</figcaption></figure>
+          <a class="cmp-fig" href="${esc(d.url)}" target="_blank" rel="noopener">${d.image_url ? `<img class="cmp-img" src="${esc(d.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="cmp-img noimg">🏷️</div>'}<figcaption>${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}の出品</figcaption></a>
+        </div>`
+      : `<a class="card-media" href="${esc(d.url)}" target="_blank" rel="noopener">
         ${img}
         <span class="media-src">${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}</span>
-      </a>
+      </a>`;
+    return `
+    <article class="card${reg ? ' card-cmp' : ''}${markOf(d.url).seen ? ' is-seen' : ''}${markOf(d.url).star ? ' is-star' : ''}">
+      ${media}
       <div class="card-body">
         ${markButtonsHtml(d)}
+        ${reg ? `<button type="button" class="mark-btn reject-btn" data-reject="${esc(d.url)}" title="このモデルではない。押すとこの画面から消え、次のリサーチからも出しません">✕ 違う</button>` : ''}
         <div class="profit-box tier-${tier}">
           <div class="profit-label">見込み利益</div>
           <div class="profit-value">+${yen(d.estimated_profit)}</div>
@@ -1182,13 +1292,14 @@ function renderResults() {
           ${d.category ? `<span class="badge b-genre">${GENRE_ICONS[d.category] || ''} ${esc(d.category)}</span>` : ''}
           ${d.model ? `<span class="badge b-model">${esc(d.model)}</span>` : ''}
           ${remainBadge}
-          ${d.photo_pending ? `<span class="badge b-pending" title="写真で傷・汚れを確認したあと、状態と利益を計算し直します">📷 ${s.live && s.live.photo_phase ? '写真確認中…' : '写真確認待ち'}</span>` : ''}
+          ${d.photo_pending ? `<span class="badge b-pending" title="写真で傷・汚れを確認したあと、状態と利益を計算し直します">📷 ${(LAST || {}).live && (LAST || {}).live.photo_phase ? '写真確認中…' : '写真確認待ち'}</span>` : ''}
           ${d.condition_label && d.condition_label !== '状態不明' && !d.photo_condition ? `<span class="badge b-cond">${esc(d.condition_label)}</span>` : ''}
           ${freeBadges(d)}
         </div>
         ${freeInfoHtml(d)}
         ${photoModelHtml(d)}
         ${photoConditionHtml(d)}
+        ${reg ? `<div class="cmp-reason mr-tier-${esc(reg.tier)}">${esc(tierReason(reg))}</div>${capLine(reg, d)}` : ''}
         <div class="card-brand">${esc(d.brand || '')}</div>
         <div class="card-title" title="${esc(d.title)}">${esc(d.title)}</div>
         <div class="card-actions">
@@ -1200,7 +1311,6 @@ function renderResults() {
         <a class="card-btn" href="${esc(d.url)}" target="_blank" rel="noopener">商品を見る →</a>
       </div>
     </article>`;
-  }).join('');
 }
 
 // 写真のタグの品番に切り替えた出品（config の prefer_photo_model。カナダグース）:
@@ -1357,7 +1467,7 @@ function freeEstimate() {
     + freeGenreLabels([], free.custom).length;
   const q = en * gq;
   const src = Math.max(1, state.sources.size);
-  const per = Number(cond.per_source) || 20;
+  const per = Number(cond.per_source) || 50;
   const total = q * src * (0.1 + per / 120) + free.brands.length * gq * 0.4 + q * src * per * 0.35 / 60;
   return { q: Math.round(q), lo: Math.max(1, Math.round(total * 0.6)), hi: Math.max(2, Math.round(total * 1.5)) };
 }
@@ -1439,6 +1549,12 @@ document.addEventListener('keydown', e => {
   if (e.target && e.target.id === 'freeBrandInput' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addFreeBrandFromInput(); }
 });
 
+// 登録モデル（検索ワード・型番）の一致の強さ: [段階 0=A/1=B/2=C/3=なし, 写真の似ている度]
+function tierKey(d) {
+  const r = d.free_info && d.free_info.registered;
+  const t = r && r.tier ? 'ABC'.indexOf(r.tier) : 3;
+  return [t < 0 ? 3 : t, (r && r.similarity) || 0];
+}
 // 送料（Yahoo!ショッピング）
 function shippingNote(d) {
   if (d.shipping == null) return '';
@@ -1449,10 +1565,14 @@ function shippingNote(d) {
 function freeBadges(d) {
   const f = d.free_info;
   if (!f) return '';
+  if (f.basis === 'registered' && f.registered && f.registered.tier) {
+    const r = f.registered;
+    const tip = { A: '型番が登録した型番（年式違いも含む）と同じ', B: '商品名か説明文にモデル名がある', C: '型番・モデル名は無いが、写真が登録写真に似ている（要確認）' }[r.tier] || '';
+    return `<span class="badge conf mr-tier mr-tier-${esc(r.tier)}" title="${esc(tip)}">${esc(r.tier)} ${esc(r.tier_label || '')}</span>`;
+  }
   if (f.basis === 'registered') {
     const weak = f.registered && f.registered.level === 'weak';
-    const numOk = ((f.registered && f.registered.checks) || []).some(c => c.ok && String(c.text).startsWith('型番一致'));
-    return `<span class="badge conf conf-${esc(f.confidence)}" title="出品の写真と登録した写真の似ている度">${numOk ? '🔢 型番が一致' : (weak ? '📷 似ている（要確認）' : '📷 写真が一致')}</span>`;
+    return `<span class="badge conf conf-${esc(f.confidence)}" title="出品の写真と登録した写真の似ている度">${weak ? '📷 似ている（要確認）' : '📷 写真が一致'}</span>`;
   }
   const g = f.gender === '不明' ? '性別不明' : f.gender;
   return `<span class="badge conf conf-${esc(f.confidence)}" title="メルカリで売れた数が多く、値段のばらつきが小さいほど「高」">相場の確かさ ${esc(f.confidence)}</span><span class="badge b-gender">${esc(g)}</span>`;
@@ -1466,13 +1586,15 @@ function freeInfoHtml(d) {
     const r = f.registered;
     const pct = Math.round((r.similarity || 0) * 100);
     return `<div class="free-info mr-basis">
-      ${r.photo ? `<img class="mr-basis-img" src="/api/models/photo/${encodeURIComponent(r.photo)}" alt="登録した写真" loading="lazy" onerror="this.remove()">` : ''}
+      ${r.photo && !r.tier ? `<img class="mr-basis-img" src="/api/models/photo/${encodeURIComponent(r.photo)}" alt="登録した写真" loading="lazy" onerror="this.remove()">` : ''}
       <div>
         <div class="fi-head">📊 相場の根拠</div>
-        <div class="fi-basis">登録モデル「<b>${esc(r.name)}</b>」の相場 <b>${yen(r.price)}</b>（自分で登録）に、出品の状態を掛けて計算<br>
-          写真の似ている度 <b>${pct}%</b>（${r.level === 'weak' ? '似ている・要確認' : '一致'}）</div>
-        ${(r.checks || []).length ? `<div class="fi-sub">${r.checks.map(c => `<span class="${c.ok ? '' : 'warn'}">${esc(c.text)}</span>`).join('　／　')}</div>` : ''}
-        ${r.level === 'weak' ? '<div class="fi-note">※ 別のモデルが混ざることがある似かたです。左の登録写真と見比べてください</div>' : ''}
+        <div class="fi-basis">${r.market ? `${esc(r.market.basis)}<br>相場 <b>${yen(r.price)}</b> に出品の状態を掛けて利益を計算<br>`
+          : `登録モデル「<b>${esc(r.name)}</b>」の相場 <b>${yen(r.price)}</b>（自分で登録）に、出品の状態を掛けて計算<br>`}
+          ${r.tier ? `一致の強さ <b>${esc(r.tier)} ${esc(r.tier_label || '')}</b>${r.matched ? `（${esc(r.matched_in || '')}に「${esc(r.matched)}」）` : ''}` +
+              `${r.similarity != null ? `　写真の似ている度 <b>${pct}%</b>` : ''}${r.found_by ? `<br><span class="fi-sub">検索した言葉：「${esc(r.found_by)}」</span>` : ''}`
+            : `写真の似ている度 <b>${pct}%</b>（${r.level === 'weak' ? '似ている・要確認' : '一致'}）`}</div>
+        ${(r.tier ? r.tier === 'C' : r.level === 'weak') ? '<div class="fi-note">※ 別のモデルが混ざることがある似かたです。左の登録写真と見比べてください</div>' : ''}
         ${(f.also_on || []).length ? `<div class="fi-sub">同じ商品が他の仕入れ先にも: ${f.also_on.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(SOURCE_LABELS[a.source] || a.source)} ${yen(a.price)}</a>`).join('・')}</div>` : ''}
       </div>
     </div>`;

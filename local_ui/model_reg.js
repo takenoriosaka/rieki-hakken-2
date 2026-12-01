@@ -23,6 +23,17 @@ async function mrLoad(sync) {
     mr.shareWarn = MR.share_warn || '';
   } catch (e) { MR = null; }
 }
+// 仕入れ上限の割合（%）。この Mac のブラウザに覚えておく（読めなければ 60%）。
+// 2026-11-30 に既定を 50% → 60% に変更。前の版のキー（v1）の値は使わず、v2 で覚え直す
+function mrBuyRatio() {
+  let v = 60;
+  try { localStorage.removeItem('rieki-mr-buy-ratio-v1'); v = Number(localStorage.getItem('rieki-mr-buy-ratio-v2')) || 60; } catch (e) { /* 保存できない環境 */ }
+  return Math.min(100, Math.max(10, v));
+}
+function mrSetBuyRatio(v) {
+  try { localStorage.setItem('rieki-mr-buy-ratio-v2', String(v)); } catch (e) { /* 保存できない環境 */ }
+}
+function mrUsesWords(e) { return !!((e.words || []).length || (e.numbers || []).length); }
 function mrEntries() { return (MR && MR.entries) || []; }
 function mrPhotoUrl(file) { return `/api/models/photo/${encodeURIComponent(file)}`; }
 
@@ -74,8 +85,7 @@ async function mrFetchUrl() {
   if (!url) { mrUrlMsg('メルカリの商品ページのURLを貼ってください', false); return; }
   $('mrFetchBtn').disabled = true;
   mrUrlMsg('メルカリのページを読んでいます…（10秒ほど）', true);
-  mrUrlMsg('メルカリのページを読んでいます…（タグの型番も読むので20秒ほど）', true);
-  const d = await mrApi('POST', '/api/models/fetch', { url, brand: $('mrBrand').value.trim() });
+  const d = await mrApi('POST', '/api/models/fetch', { url });
   $('mrFetchBtn').disabled = false;
   if (!d.ok) { mrUrlMsg(d.error || '取り込めませんでした', false); return; }
   const it = d.item;
@@ -88,11 +98,6 @@ async function mrFetchUrl() {
     note += ` 相場の欄に、売れた値段 ${yen(it.price)} を入れました（直せます）。`;
   } else if (it.price) {
     note += ` ${it.sold ? '売れた値段' : '出品中の値段'}は ${yen(it.price)}。`;
-  }
-  if ((it.numbers || []).length && !$('mrNumbers').value.trim()) {
-    $('mrNumbers').value = it.numbers.join(', ');
-    $('mrNumbers').closest('details').open = true;
-    note += ` 写真のタグ・商品名から型番 ${it.numbers.join('・')} を「型番」の欄に入れました（直せます）。`;
   }
   if (it.title) note += ` 商品名：${it.title}`;
   mrUrlMsg(note, true);
@@ -108,21 +113,20 @@ async function mrAdd() {
   if (!mr.files.length && !picked.length) { mrMsg('写真を1枚以上選んでください', false); return; }
   const fd = new FormData();
   fd.append('brand', brand); fd.append('name', name); fd.append('query', $('mrQuery').value.trim()); fd.append('price', price);
-  fd.append('numbers', $('mrNumbers').value.trim()); fd.append('zipper', $('mrZipper').value);
+  fd.append('words', $('mrWords').value); fd.append('numbers', $('mrNumbers').value); fd.append('exclude', $('mrExclude').value);
   mr.files.forEach(f => fd.append('photos', f, f.name || 'photo'));
   picked.forEach(u => fd.append('photo_urls', u));
   mr.busy = true; $('mrAddBtn').disabled = true;
-  mrMsg($('mrZipper').value === 'auto' ? '登録しています…（写真からファスナーの色・型番を読むので少しかかります）' : '登録しています…', true);
+  mrMsg('登録しています…', true);
   const d = await mrApi('POST', '/api/models', fd, true);
   mr.busy = false; $('mrAddBtn').disabled = false;
   if (!d.ok) { mrMsg(d.error || '登録できませんでした', false); return; }
   mr.files = []; mr.picks = [];
   mrRenderPreviews(); mrRenderPicks();
   $('mrUrl').value = ''; mrUrlMsg('', true);
-  $('mrName').value = ''; $('mrPrice').value = ''; $('mrNumbers').value = ''; $('mrZipper').value = 'auto';   // 同じブランド・同じ検索の言葉で続けて登録しやすいように、その2つは残す
-  const ne = d.entry || {};
-  const auto = [ne.zipper ? `ファスナー：${mrZipLabel(ne.zipper)}` : '', (ne.numbers || []).length ? `型番：${ne.numbers.join('・')}` : ''].filter(Boolean);
-  mrMsg(`「${name}」を登録しました${auto.length ? `（${auto.join('／')}。違っていたら「編集」で直せます）` : ''}`, true);
+  $('mrName').value = ''; $('mrPrice').value = '';   // 同じブランド・同じ検索の言葉で続けて登録しやすいように、その2つは残す
+  $('mrWords').value = ''; $('mrNumbers').value = ''; $('mrExclude').value = '';
+  mrMsg(`「${name}」を登録しました`, true);
   mrRender();
   $('mrName').focus();
 }
@@ -138,15 +142,16 @@ function mrRowHtml(e) {
         <input type="text" class="text-in" id="mrEditName" value="${esc(e.name)}" placeholder="モデル名" aria-label="モデル名">
         <input type="text" class="text-in" id="mrEditQuery" value="${esc(e.query)}" placeholder="検索する言葉（空欄ならブランド名だけ）" aria-label="検索する言葉">
         <input type="number" class="text-in" id="mrEditPrice" value="${esc(e.price)}" min="500" step="500" placeholder="相場（円）" aria-label="相場（円）">
-        <input type="text" class="text-in" id="mrEditNumbers" value="${esc((e.numbers || []).join(', '))}" placeholder="型番（任意・複数はカンマ区切り）" aria-label="型番">
-        <select class="text-in" id="mrEditZipper" aria-label="ファスナーの色">
-          ${[['', 'ファスナー：指定なし'], ['黒', 'ファスナー：黒'], ['金属', 'ファスナー：金属色']].map(([v, t]) => `<option value="${v}" ${(e.zipper || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
-        </select>
+        <div class="mr-field-wide"><label class="field-label" for="mrEditWords">検索ワード <small>「、」か改行で区切る</small></label>
+          <textarea class="text-in mr-area" id="mrEditWords" rows="2">${esc((e.words || []).join('、'))}</textarea></div>
+        <div class="mr-field-wide"><label class="field-label" for="mrEditNumbers">型番（年式違いもまとめて）</label>
+          <textarea class="text-in mr-area" id="mrEditNumbers" rows="2">${esc((e.numbers || []).join('、'))}</textarea></div>
+        <div class="mr-field-wide"><label class="field-label" for="mrEditExclude">除外ワード <small>空欄でOK</small></label>
+          <input type="text" class="text-in" id="mrEditExclude" value="${esc((e.exclude || []).join('、'))}"></div>
       </div>
       <div class="mr-row-btns">
         <button type="button" class="primary-btn" data-mr-save="${esc(e.id)}">保存</button>
         <button type="button" class="ghost-btn ml-small" data-mr-cancel>やめる</button>
-        <button type="button" class="ghost-btn ml-small" data-mr-suggest="${esc(e.id)}" title="登録した写真から型番（タグの文字）とファスナーの色（Mac内AI）を読み取って欄に入れます。保存を押すまで変わりません">📷 写真から自動で入れる</button>
         <span class="hint warn" id="mrEditMsg"></span>
       </div>`;
   } else {
@@ -155,11 +160,18 @@ function mrRowHtml(e) {
       : `<button type="button" class="ghost-btn ml-small" data-mr-del="${esc(e.id)}">🗑 削除</button>`;
     main = `<div class="mr-brand">${esc(e.brand)}</div>
       <div class="mr-title">${esc(e.name)}</div>
-      <div class="mr-meta">相場 <b>${yen(e.price)}</b>　／　検索：「${esc([e.brand, e.query].filter(Boolean).join(' '))}」　／　写真 ${e.photos.length}枚</div>
-      ${(e.numbers || []).length || e.zipper ? `<div class="mr-meta">見分けるポイント：${[(e.numbers || []).length ? `型番 <b>${esc(e.numbers.join('・'))}</b>` : '', e.zipper ? `ファスナー <b>${esc(mrZipLabel(e.zipper))}</b>${e.zipper_auto ? '（写真から自動）' : ''}` : ''].filter(Boolean).join('　／　')}</div>` : ''}
+      <div class="mr-meta">相場 <b>${yen(e.price)}</b>　／　${mrUsesWords(e)
+        ? `検索ワード：「${esc((e.words || []).join('」「') || '（なし）')}」${(e.exclude || []).length ? `　／　除外：${esc(e.exclude.join('、'))}` : ''}`
+        : `検索：「${esc([e.brand, e.query].filter(Boolean).join(' '))}」`}　／　写真 ${e.photos.length}枚</div>
+      ${(e.numbers || []).length ? `<div class="mr-meta" title="年の数字が違う型番も同じモデルとして見つけます">型番（${e.numbers.length}個）：${esc(e.numbers.join('、'))}</div>` : ''}
+      ${e.rejected ? `<div class="mr-meta">「違う」を押した出品 <b>${e.rejected}</b>件（次から出しません）</div>` : ''}
+      ${(e.exclude_suggest || []).length ? `<div class="mr-suggest">除外ワード候補：${e.exclude_suggest.map(x =>
+          `<span class="mr-sg">${esc(x.word)}<small>（違う${x.count}件に出現）</small><button type="button" class="ghost-btn ml-small" data-mr-addex="${esc(e.id)}" data-word="${esc(x.word)}">追加</button></span>`).join('')}</div>` : ''}
+      ${mr.soldFor === e.id ? mrSoldHtml(e) : ''}
       <div class="mr-row-btns">
         <button type="button" class="ghost-btn ml-small" data-mr-edit="${esc(e.id)}">✏️ 編集</button>
         <button type="button" class="ghost-btn ml-small" data-mr-addphoto="${esc(e.id)}">📷 写真を足す</button>
+        <button type="button" class="ghost-btn ml-small" data-mr-sold="${esc(e.id)}" title="メルカリで売れた同じモデルの写真を並べます。選んだ写真を登録写真に足せます（3〜5枚あると見つけやすい）">🛒 メルカリの売り切れ写真から追加</button>
         <button type="button" class="ghost-btn ml-small" data-mr-only="${esc(e.id)}">これだけ調べる</button>
         ${del}
       </div>`;
@@ -170,7 +182,6 @@ function mrRowHtml(e) {
     <label class="mr-onoff"><input type="checkbox" data-mr-toggle="${esc(e.id)}" ${e.enabled ? 'checked' : ''}> <span>${e.enabled ? '探す' : '探さない'}</span></label>
   </div>`;
 }
-function mrZipLabel(z) { return z === '金属' ? '金属色' : (z || '指定なし'); }
 function mrRender() {
   if (!MR) {
     $('mrList').innerHTML = '<div class="mr-empty">サーバーに接続できません（start.command で起動しているか確認してください）</div>';
@@ -187,6 +198,51 @@ function mrRender() {
   mrRenderResearch();
 }
 
+// ── メルカリの売り切れ写真から登録写真を足す ───────────────────
+function mrSoldHtml(e) {
+  if (mr.soldBusy) return '<div class="mr-sold hint">メルカリの売り切れを読んでいます…（20秒ほど）</div>';
+  if (mr.soldErr) return `<div class="mr-sold hint warn">${esc(mr.soldErr)}</div>`;
+  const list = mr.soldItems || [];
+  if (!list.length) return '<div class="mr-sold hint">同じモデルの売り切れが見つかりませんでした（検索ワードを見直してください）</div>';
+  const room = ((MR && MR.max_photos) || 8) - e.photos.length;
+  return `<div class="mr-sold">
+    <div class="hint">足したい写真を押して選んでください（あと${room}枚まで）。写真が別のモデルなら選ばないでください。</div>
+    <div class="mr-previews mr-picks">${list.map((p, i) =>
+      `<button type="button" class="mr-thumb mr-pick ${p.on ? 'on' : ''}" data-mr-soldpick="${i}" title="${esc(p.title)}（${yen(p.price || 0)}）" aria-pressed="${!!p.on}"><img src="${esc(p.image)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.closest('button').remove()"><span class="mr-pick-mark">✓</span></button>`).join('')}</div>
+    <div class="mr-row-btns"><button type="button" class="primary-btn" data-mr-soldadd="${esc(e.id)}">選んだ写真を足す</button>
+      <button type="button" class="ghost-btn ml-small" data-mr-soldclose>閉じる</button></div>
+  </div>`;
+}
+async function mrOpenSold(id) {
+  mr.soldFor = id; mr.soldItems = []; mr.soldErr = ''; mr.soldBusy = true;
+  mrRender();
+  try {
+    const d = await (await fetch(`/api/models/${encodeURIComponent(id)}/sold_photos`)).json();
+    if (d.ok) mr.soldItems = d.items.map(x => ({ ...x, on: false })); else mr.soldErr = d.error || '読めませんでした';
+  } catch (err) { mr.soldErr = 'サーバーに接続できません'; }
+  mr.soldBusy = false;
+  mrRender();
+}
+async function mrAddSold(id) {
+  const urls = (mr.soldItems || []).filter(p => p.on).map(p => p.image);
+  if (!urls.length) { mr.soldErr = ''; mrMsg('写真を選んでください', false); return; }
+  const fd = new FormData();
+  urls.forEach(u => fd.append('photo_urls', u));
+  mr.soldBusy = true; mrRender();
+  const d = await mrApi('POST', `/api/models/${encodeURIComponent(id)}/photos`, fd, true);
+  mr.soldBusy = false;
+  if (d.ok) { mr.soldFor = null; mrMsg(`写真を${urls.length}枚足しました`, true); }
+  else mrMsg(d.error || '写真を足せませんでした', false);
+  mrRender();
+}
+async function mrAddExclude(id, word) {
+  const e = mrEntries().find(x => x.id === id);
+  if (!e) return;
+  const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, { exclude: [...(e.exclude || []), word] });
+  mrMsg(d.ok ? `除外ワードに「${word}」を足しました` : (d.error || '足せませんでした'), !!d.ok);
+  mrRender();
+}
+
 // ── リサーチ ────────────────────────────────────
 function mrTargetEntries() {
   const es = mrEntries();
@@ -199,8 +255,9 @@ function mrRenderResearch() {
   $('mrTarget').innerHTML = `<option value="">「探す」にしたモデルすべて（${es.filter(e => e.enabled).length}件）</option>` +
     es.map(e => `<option value="id:${esc(e.id)}" ${mr.target === 'id:' + e.id ? 'selected' : ''}>${esc(e.brand)} ${esc(e.name)} だけ</option>`).join('');
   $('mrMinProfit').value = cond.min_profit;
+  $('mrBuyRatio').value = mrBuyRatio();
   $('mrPerSourceSeg').innerHTML = PER_SOURCE_PRESETS.map(([n, label]) =>
-    `<button type="button" class="${Number(cond.per_source) === n ? 'on' : ''}" data-mr-per="${n}">${esc(label)}（${n}件）</button>`).join('');
+    `<button type="button" class="${Number(cond.per_source) === n ? 'on' : ''}" data-mr-per="${n}"><b>${esc(label)}</b><span>${n}件</span></button>`).join('');
   $('mrSources').innerHTML = OPTIONS.sources.map(s =>
     `<label class="switch-line"><input type="checkbox" data-mr-source="${esc(s.key)}" ${state.sources.has(s.key) ? 'checked' : ''}> <span>${SOURCE_ICONS[s.key] || ''} ${esc(SOURCE_LABELS[s.key] || s.key)}</span></label>`).join('');
   mrRenderFinal();
@@ -214,9 +271,11 @@ function mrError() {
 }
 function mrRenderFinal() {
   const ts = mrTargetEntries();
-  const groups = new Set(ts.map(e => `${e.brand}|${e.query}`)).size;
+  const groups = new Set(ts.map(e => mrUsesWords(e) ? `#${e.id}` : `${e.brand}|${e.query}`)).size;
   const err = mrError();
-  $('mrFinalLine').textContent = err || `モデル ${ts.length}件（検索 ${groups}組）× 仕入れ先 ${state.sources.size}か所。利益 ${num(cond.min_profit)}円以上で、写真が同じ出品だけを出します。`;
+  const byWords = ts.some(mrUsesWords);
+  $('mrFinalLine').textContent = err || `モデル ${ts.length}件（検索 ${groups}組）× 仕入れ先 ${state.sources.size}か所。利益 ${num(cond.min_profit)}円以上で、` +
+    (byWords ? '検索ワード・型番で探し、A 型番一致 → B モデル名一致 → C 写真だけ似ている の順に出します。' : '写真が同じ出品だけを出します。');
   $('mrStartBtn').disabled = isRunning() || !!err;
   $('mrStartBtn').textContent = isRunning() ? '⏳ リサーチ実行中です' : '🔍 リサーチ開始';
 }
@@ -224,7 +283,7 @@ function collectModelConditions() {
   const c = collectConditions();
   const ts = mrTargetEntries();
   return { ...c, mode: 'model', categories: [], brands: [], models: [], model_numbers: [], free_numbers: '',
-    model_ids: mr.target.startsWith('id:') ? [mr.target.slice(3)] : [],
+    model_ids: mr.target.startsWith('id:') ? [mr.target.slice(3)] : [], buy_ratio: mrBuyRatio(),
     model_label: mr.target.startsWith('id:') && ts[0] ? `「${ts[0].name}」だけ` : `${ts.length}件` };
 }
 async function mrStartResearch() {
@@ -245,25 +304,10 @@ function mrScrollResearch() { $('mrResearch').scrollIntoView({ behavior: 'smooth
 async function mrSaveEdit(id) {
   const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, {
     brand: $('mrEditBrand').value, name: $('mrEditName').value, query: $('mrEditQuery').value, price: $('mrEditPrice').value,
-    numbers: $('mrEditNumbers').value, zipper: $('mrEditZipper').value });
+    words: $('mrEditWords').value, numbers: $('mrEditNumbers').value, exclude: $('mrEditExclude').value });
   if (!d.ok) { $('mrEditMsg').textContent = d.error || '保存できませんでした'; return; }
   mr.editId = null;
   mrRender();
-}
-async function mrSuggest(id, btn) {
-  btn.disabled = true;
-  $('mrEditMsg').classList.remove('warn');
-  $('mrEditMsg').textContent = '写真を読み取っています…（1枚5秒ほど）';
-  const d = await mrApi('POST', `/api/models/${encodeURIComponent(id)}/suggest`);
-  btn.disabled = false;
-  if (mr.editId !== id || !$('mrEditMsg')) return;
-  if (!d.ok) { $('mrEditMsg').classList.add('warn'); $('mrEditMsg').textContent = d.error || '読み取れませんでした'; return; }
-  const s = d.suggest || {}, done = [];
-  if (s.zipper) { $('mrEditZipper').value = s.zipper; done.push(`ファスナー：${mrZipLabel(s.zipper)}`); }
-  const have = $('mrEditNumbers').value.split(/[,、\s]+/).filter(Boolean);
-  const add = (s.numbers || []).filter(n => !have.includes(n));
-  if (add.length) { $('mrEditNumbers').value = [...have, ...add].join(', '); done.push(`型番：${add.join('・')}`); }
-  $('mrEditMsg').textContent = (done.length ? `${done.join('／')} を入れました。よければ「保存」を押してください。` : '写真から読み取れたものはありませんでした。') + (s.note ? ` ${s.note}` : '');
 }
 let mrPhotoTarget = null;
 const mrPhotoInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
@@ -292,7 +336,6 @@ $('modelView').addEventListener('click', async e => {
   if (ds.mrEdit) { mr.editId = ds.mrEdit; mr.confirmDel = null; mrRender(); $('mrEditName').focus(); return; }
   if (ds.mrCancel !== undefined) { mr.editId = null; mrRender(); return; }
   if (ds.mrSave) { mrSaveEdit(ds.mrSave); return; }
-  if (ds.mrSuggest) { mrSuggest(ds.mrSuggest, t); return; }
   if (ds.mrDel) { mr.confirmDel = ds.mrDel; mrRender(); return; }
   if (ds.mrDelNo !== undefined) { mr.confirmDel = null; mrRender(); return; }
   if (ds.mrDelYes) { mr.confirmDel = null; await mrApi('DELETE', `/api/models/${encodeURIComponent(ds.mrDelYes)}`); mrRender(); return; }
@@ -304,6 +347,11 @@ $('modelView').addEventListener('click', async e => {
     mrRender();
     return;
   }
+  if (ds.mrSold) { mrOpenSold(ds.mrSold); return; }
+  if (ds.mrSoldpick !== undefined) { const p = (mr.soldItems || [])[Number(ds.mrSoldpick)]; if (p) p.on = !p.on; mrRender(); return; }
+  if (ds.mrSoldadd) { mrAddSold(ds.mrSoldadd); return; }
+  if (ds.mrSoldclose !== undefined) { mr.soldFor = null; mrRender(); return; }
+  if (ds.mrAddex) { mrAddExclude(ds.mrAddex, ds.word); return; }
   if (ds.mrOnly) { mr.target = 'id:' + ds.mrOnly; mrRenderResearch(); mrScrollResearch(); return; }
   if (ds.mrPer) { cond.per_source = Number(ds.mrPer); saveState(); mrRenderResearch(); return; }
 });
@@ -311,6 +359,7 @@ $('modelView').addEventListener('change', async e => {
   const t = e.target, ds = t.dataset || {};
   if (t.id === 'mrFiles') { mrAddFiles([...t.files]); t.value = ''; return; }
   if (t.id === 'mrTarget') { mr.target = t.value; mrRenderFinal(); return; }
+  if (t.id === 'mrBuyRatio') { const v = Math.min(100, Math.max(10, Number(t.value) || 60)); t.value = v; mrSetBuyRatio(v); mrRenderFinal(); return; }
   if (t.id === 'mrMinProfit') { cond.min_profit = Math.max(0, Number(t.value) || 0); saveState(); mrRenderFinal(); return; }
   if (ds.mrToggle) { await mrApi('PUT', `/api/models/${encodeURIComponent(ds.mrToggle)}`, { enabled: t.checked }); mrRender(); return; }
   if (ds.mrSource) {
@@ -321,6 +370,7 @@ $('modelView').addEventListener('change', async e => {
 $('modelView').addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'mrUrl') { e.preventDefault(); mrFetchUrl(); }
+  else if (e.target.tagName === 'TEXTAREA') { /* 改行で区切れるように、Enter では登録・保存しない */ }
   else if (e.target.closest('#mrForm') && e.target.tagName === 'INPUT') { e.preventDefault(); mrAdd(); }
   else if (e.target.closest('.mr-edit') && mr.editId) { e.preventDefault(); mrSaveEdit(mr.editId); }
 });

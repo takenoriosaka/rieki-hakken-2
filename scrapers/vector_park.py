@@ -19,6 +19,12 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 _LIST_URL = "https://vector-park.jp/list/"
 _MAX_PAGES = 3  # Crawl-delay: 10 を踏まえ、1キーワードあたりの最大待ち時間を約20〜30秒に抑える
+_PER_PAGE = 60  # 1ページ60件（2026-11 確認）
+
+
+def _max_pages(count: int) -> int:
+    """読むページ数の上限。取得件数が多い（〜300件）ときだけ足りる分まで増やす（1ページごとに10秒待つ）"""
+    return max(_MAX_PAGES, -(-count // _PER_PAGE))
 
 _HEADERS = {
     "User-Agent": (
@@ -52,7 +58,8 @@ def get_cheap_listings(
 
     try:
         items: list[Item] = []
-        for page in range(1, _MAX_PAGES + 1):
+        max_pages = _max_pages(count)
+        for page in range(1, max_pages + 1):
             params = {"kw": keyword, "p": page}
             resp = requests.get(_LIST_URL, params=params, headers=_HEADERS, timeout=15)
             resp.raise_for_status()
@@ -67,7 +74,7 @@ def get_cheap_listings(
 
             if len(items) >= count:
                 break
-            if page < _MAX_PAGES:
+            if page < max_pages:
                 time.sleep(10)  # robots.txt の Crawl-delay: 10 を厳守
 
         return items[:count]

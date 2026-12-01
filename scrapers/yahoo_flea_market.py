@@ -8,6 +8,7 @@ Yahoo!フリマ（旧PayPayフリマ, paypayfleamarket.yahoo.co.jp）スクレ�
 
 import json
 import re
+import time
 import urllib.parse
 
 import requests
@@ -15,6 +16,9 @@ import requests
 from models import Item
 
 _SEARCH_URL_BASE = "https://paypayfleamarket.yahoo.co.jp/search/"
+# 検索結果は1ページ100件。?page=2 で次の100件（2026-11 ログインなしで確認）。取得件数の上限 300件ぶん
+_PER_PAGE = 100
+_MAX_PAGES = 3
 
 _HEADERS = {
     "User-Agent": (
@@ -40,6 +44,9 @@ def is_item_url(url: str) -> bool:
     return (url or "").startswith(_ITEM_URL.format(""))
 
 
+# 直前の検索の結果（0 = 正常、429 等 = HTTP のエラー番号、-1 = その他のエラー）。呼び出し側が混雑（429）で間を空けるのに使う
+last_status = 0
+
 _NEXT_DATA_RE = re.compile(
     r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S
 )
@@ -60,27 +67,39 @@ def get_cheap_listings(
         min_price: 最低価格（0 の場合は下限なし）
         exclude_words: 除外キーワードリスト（タイトル部分一致でクライアント側フィルタ）
         immediate_only: 全品固定価格のため未使用（受け取るだけで無視する）
-        count: 1リクエストで取得した候補（通常は最大100件程度）から先頭 count 件に切り詰める
+        count: 1ページ100件。足りないときは ?page=2, 3 … を読み（最大 _MAX_PAGES ページ）、先頭 count 件に切り詰める
     """
+    global last_status
+    last_status = 0
     ex_lower = [w.lower() for w in exclude_words] if exclude_words else []
 
+    items: list[Item] = []
     try:
         url = _SEARCH_URL_BASE + urllib.parse.quote(keyword, safe="")
-        resp = requests.get(url, headers=_HEADERS, timeout=15)
-        resp.raise_for_status()
+        seen: set[str] = set()
+        for page in range(1, _MAX_PAGES + 1):
+            resp = requests.get(url, headers=_HEADERS, params={"page": page} if page > 1 else None, timeout=15)
+            resp.raise_for_status()
 
-        raw_items = _extract_items(resp.text)
-        if raw_items is None:
-            return []
-
-        items: list[Item] = []
-        for raw in raw_items:
-            item = _parse_item(raw, min_price, max_price, ex_lower)
-            if item:
-                items.append(item)
+            raw_items = _extract_items(resp.text)
+            if not raw_items:
+                break
+            new = 0
+            for raw in raw_items:
+                item = _parse_item(raw, min_price, max_price, ex_lower)
+                if item and item.url not in seen:
+                    seen.add(item.url)
+                    items.append(item)
+                    new += 1
+            # 必要数に達した・最後のページ（100件未満）・新しい出品が無い → 打ち切り
+            if len(items) >= count or len(raw_items) < _PER_PAGE or not new:
+                break
+            time.sleep(1)   # ページの間は1秒空ける（他の仕入れ先と同じ）
 
         return items[:count]
     except Exception as e:
+        resp_ = getattr(e, "response", None)
+        last_status = getattr(resp_, "status_code", None) or -1
         print(f"[Yahoo!フリマ] 取得エラー ({keyword}): {e}")
         return []
 

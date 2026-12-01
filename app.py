@@ -268,7 +268,7 @@ def build_options() -> dict:
         "defaults": {
             "min_profit": settings.get("min_profit_yen", 3000),
             "min_roi": 0,
-            "per_source": 20,
+            "per_source": 50,   # 取得件数の既定（選択肢は 50〜300件の50刻み）
             "config_per_source": settings.get("search_items_per_source", 80),
             # 写真AI確認（有料・Claude API。型番タグ・傷汚れ）のチェックの既定は常にオフ（料金がかかるため）
             "photo_check": False,
@@ -718,10 +718,13 @@ def _run_job(req: dict):
     try:
         cfg = _load_config()
         settings = dict(cfg["settings"])
-        per_source = _to_int(req.get("per_source"), 20)
-        settings["search_items_per_source"] = max(1, min(per_source, 100))
+        # 取得件数は選択肢（50〜300件の50刻み）に丸める。以前の 20・80 などが届いても近い値（50・100）で調べる
+        settings["search_items_per_source"] = my_list.snap_per_source(_to_int(req.get("per_source"), 50)) or 50
         min_profit = _to_int(req.get("min_profit"), settings.get("min_profit_yen", 3000))
         settings["min_profit_yen"] = min_profit
+        # 登録モデル（検索ワード・型番）の仕入れ上限 = メルカリ売れ値の中央値 × この割合（画面は %。既定 60%）
+        ratio = _to_int(req.get("buy_ratio"), 60)
+        settings["model_buy_ratio"] = min(max(ratio, 10), 100) / 100
         min_roi = float(req.get("min_roi") or 0)
         hours = req.get("auction_hours")
         hours = float(hours) if hours not in (None, "", "0", 0) else None
@@ -1226,7 +1229,7 @@ def api_models_fetch():
     """メルカリの商品ページのURL → 写真・商品名・値段（登録画面の「メルカリのURLから」）"""
     b = request.get_json(silent=True) or {}
     try:
-        return jsonify({"ok": True, "item": model_match.fetch_mercari(b.get("url"), b.get("brand") or "")})
+        return jsonify({"ok": True, "item": model_match.fetch_mercari(b.get("url"))})
     except ValueError as ex:
         return _list_err(ex)
     except Exception as ex:
@@ -1286,20 +1289,8 @@ def api_models_update(entry_id):
     except KeyError as ex:
         return _list_err(ex, 404)
     # オン/オフだけの変更は共有しない（人ごとの好み）
-    shared = any(k in fields for k in ("brand", "name", "query", "price", "numbers", "zipper"))
+    shared = any(k in fields for k in ("brand", "name", "query", "price", "words", "numbers", "exclude"))
     return _model_ok({"entry": e}, model_share.push(entry_id) if shared else "")
-
-
-@app.post("/api/models/<entry_id>/suggest")
-def api_models_suggest(entry_id):
-    """登録写真から型番（OCR）・ファスナーの色（Mac 内 AI）の候補を出す（保存はしない。編集の「写真から自動で入れる」）"""
-    try:
-        return jsonify({"ok": True, "suggest": model_match.suggest_entry(entry_id)})
-    except KeyError as ex:
-        return _list_err(ex, 404)
-    except Exception as ex:
-        traceback.print_exc()
-        return jsonify({"ok": False, "error": f"写真から読み取れませんでした（{type(ex).__name__}）"}), 500
 
 
 @app.delete("/api/models/<entry_id>")
@@ -1342,6 +1333,34 @@ def api_models_toggle():
     return _model_ok()
 
 
+@app.post("/api/models/feedback")
+def api_models_feedback():
+    """結果の「違う」: {model_id, url, title, source, tier, matched, found_by}。undo: true で取り消し"""
+    b = request.get_json(silent=True) or {}
+    try:
+        if b.get("undo"):
+            fb = model_match.remove_feedback(str(b.get("model_id") or ""), str(b.get("url") or ""))
+        else:
+            fb = model_match.add_feedback(b)
+    except ValueError as ex:
+        return _list_err(ex)
+    except KeyError as ex:
+        return _list_err(ex, 404)
+    return _model_ok({"feedback": fb})
+
+
+@app.get("/api/models/<entry_id>/sold_photos")
+def api_models_sold_photos(entry_id):
+    """メルカリの売り切れ（そのモデルの検索ワード）の写真の一覧。登録写真を足すときに選ぶ"""
+    try:
+        return jsonify({"ok": True, "items": model_match.sold_photos(entry_id)})
+    except KeyError as ex:
+        return _list_err(ex, 404)
+    except Exception as ex:
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": f"メルカリの売り切れを読めませんでした（{type(ex).__name__}）"}), 502
+
+
 @app.get("/api/models/photo/<file>")
 def api_models_photo(file):
     path = model_match.photo_path(file)
@@ -1353,6 +1372,11 @@ def api_models_photo(file):
 if __name__ == "__main__":
     _load_last()
     _migrate_history()
+    try:   # 仲間の Mac だけ: 配布された登録モデル（shared_models/）のうち新しいものを取り込む（失敗しても起動は続ける）
+        import models_sync
+        models_sync.run_auto()
+    except Exception as ex:
+        print(f"[注意] 登録モデルの取り込みを確認できませんでした（{type(ex).__name__}）。")
     url = f"http://{HOST}:{PORT}"
     print(f"利益発見ツール2 のリサーチ画面: {url}  （終了するにはこのウィンドウで Ctrl+C）")
     if os.environ.get("RIEKI_NO_BROWSER") != "1":

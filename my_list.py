@@ -217,7 +217,19 @@ def genre_label(tok: str) -> str:
     return g["label"] if g else tok
 
 
-PER_SOURCE_CHOICES = (20, 50, 80)   # 画面の「検索数」（research.js の PER_SOURCE_PRESETS と同じ）
+PER_SOURCE_CHOICES = (50, 100, 150, 200, 250, 300)   # 画面の「検索数」（research.js の PER_SOURCE_PRESETS と同じ）
+
+
+def snap_per_source(n):
+    """検索数・取得件数を選択肢（50〜300の50刻み）のいちばん近い値に丸める。空・0以下は None。
+    以前の 20件・80件 などで登録した分もここで選択肢の値（20→50、80→100）として扱う。"""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return min(PER_SOURCE_CHOICES, key=lambda c: (abs(c - n), c))
 
 
 def _split_terms(v, spaces: bool) -> list[str]:
@@ -309,8 +321,7 @@ def _apply_fields(e: dict, f: dict, data: dict) -> None:
     if "models" in f:
         e["models"] = _split_terms(f.get("models"), spaces=False)
     if "per_source" in f:
-        n = _int_or_none(f.get("per_source"))
-        e["per_source"] = max(1, min(n, 100)) if n else None
+        e["per_source"] = snap_per_source(_int_or_none(f.get("per_source")))
 
 
 def add_entry(fields: dict) -> dict:
@@ -441,7 +452,7 @@ def view() -> dict:
     for e in data["entries"]:
         eff, used_default = effective_genres(e, data)
         key = canonical_brand(e, table)
-        entries.append({"model_numbers": [], "models": [], "per_source": None, **e,
+        entries.append({"model_numbers": [], "models": [], **e, "per_source": snap_per_source(e.get("per_source")),
                         "effective_genres": eff, "uses_default": used_default,
                         "brand_key": key,
                         "en_query": bool(_en_query_for(e) or free_research.EN_QUERY.get(key))})
@@ -709,7 +720,7 @@ def build_list_pairs(group: str = "", ids: list[str] | None = None) -> list[dict
         terms = entry_terms(e)
         if terms:   # 型番・モデル名で調べるときのジャンルは、自分で選んだものだけ（別アイテムの除外等に使う）
             genres = list(e.get("genres") or [])
-        pmin, pmax, per = e.get("price_min") or None, e.get("price_max") or None, e.get("per_source") or None
+        pmin, pmax, per = e.get("price_min") or None, e.get("price_max") or None, snap_per_source(e.get("per_source"))
         # 表記ちがいで同じブランドが2件あるときは、型番・モデル名・金額・検索数が同じなら1件にまとめる
         key = (e["_brand"], tuple(terms), pmin, pmax, per)
         if key in merged:

@@ -105,7 +105,8 @@ def get_cheap_listings(
     items: list[Item] = []
     seen: set[str] = set()
     try:
-        for page in range(1, _MAX_PAGES + 1):
+        # 取得件数が多い（〜300件）ときは、最低価格より安い出品で減る分も見込んで足りる分まで増やす
+        for page in range(1, max(_MAX_PAGES, -(-count // _PER_PAGE) + 2) + 1):
             url = _SEARCH_URL.format(q=q, page="" if page == 1 else f"{page}/")
             if page == 1:
                 url = url.rstrip("/") + "/"

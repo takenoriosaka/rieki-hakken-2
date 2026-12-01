@@ -10,6 +10,8 @@
 
 import time
 
+import re
+
 import requests
 from bs4 import BeautifulSoup
 
@@ -21,6 +23,12 @@ _SEARCH_URL = "https://fril.jp/s"
 # 販売中のみの 1〜2ページ目（各40件）に SOLD OUT のリボンは 0件
 _SELLING_ONLY = {"transaction": "selling"}
 _MAX_PAGES = 3
+_PER_PAGE = 40   # 1ページ40件
+
+
+def _max_pages(count: int) -> int:
+    """読むページ数の上限。従来の3ページに加え、取得件数が多い（〜300件）ときは足りる分まで増やす"""
+    return max(_MAX_PAGES, -(-count // _PER_PAGE))
 
 _HEADERS = {
     "User-Agent": (
@@ -56,7 +64,8 @@ def get_cheap_listings(
         items: list[Item] = []
         seen_urls: set[str] = set()
 
-        for page in range(1, _MAX_PAGES + 1):
+        max_pages = _max_pages(count)
+        for page in range(1, max_pages + 1):
             params = {"query": keyword, **_SELLING_ONLY}
             if page > 1:
                 params["page"] = page
@@ -79,7 +88,7 @@ def get_cheap_listings(
 
             if len(items) >= count:
                 break
-            if page < _MAX_PAGES:
+            if page < max_pages:
                 time.sleep(1)
 
         return items[:count]
@@ -103,6 +112,10 @@ def get_description(url: str) -> str | None:
         imgs = _parse_images(soup)
         if imgs:
             _image_urls[url] = imgs
+        # 配送料の負担（登録モデルの仕入れ上限に使う。同じページのついでに控える）
+        m = re.search(r"配送料の負担\s*(送料込|着払い)", soup.get_text(" ", strip=True))
+        if m:
+            _shipping[url] = "込み" if m.group(1) == "送料込" else "着払い"
         el = soup.select_one("div.item__description__line-limited")
         return el.get_text("\n", strip=True) if el else None
     except Exception as e:
@@ -138,6 +151,8 @@ def is_ended(url: str) -> bool:
 # 説明文の取得時に同じページから取った商品写真のURL（商品URL → 写真URLの一覧）。
 # 写真から型番を読む機能（photo_reader）用
 _image_urls: dict[str, list[str]] = {}
+# 商品ページの配送料の負担（商品URL → "込み" / "着払い"）
+_shipping: dict[str, str] = {}
 
 
 def get_image_urls(url: str) -> list[str] | None:

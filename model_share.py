@@ -209,11 +209,9 @@ def _remote_doc(e: dict) -> bytes:
     doc = {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
            "price": e["price"], "photos": [p["file"] for p in e.get("photos", [])],
            "created_at": e.get("created_at", ""), "updated_at": e.get("updated_at", "")}
-    # 型番・ファスナーの色（2026-11-27 追加）は入っているときだけ載せる（入っていない登録は前と同じ内容のまま＝送り直さない）
-    if e.get("numbers"):
-        doc["numbers"] = list(e["numbers"])
-    if e.get("zipper"):
-        doc["zipper"] = e["zipper"]
+    for k in ("words", "numbers", "exclude"):   # 検索ワード・型番・除外ワードは入っているときだけ載せる（無い登録は前と同じ内容）
+        if e.get(k):
+            doc[k] = list(e[k])
     return (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
 
 
@@ -241,14 +239,6 @@ def _drop_remote(hub: _Hub, entry_id: str, files: list[str], label: str = "") ->
         hub.delete(f"photos/{f}", f"写真を削除: {label or entry_id}")
 
 
-def _or_empty(fn, v, empty):
-    """任意の項目（型番・ファスナーの色）は形がおかしければ空にする（モデルごと捨てない）"""
-    try:
-        return fn(v)
-    except Exception:
-        return empty
-
-
 def _clean_remote(doc: dict, entry_id: str) -> dict | None:
     """共有から来た内容を確かめる（ほかの人が書いたものなので、形がおかしければ使わない）"""
     try:
@@ -263,9 +253,11 @@ def _clean_remote(doc: dict, entry_id: str) -> dict | None:
                 "name": model_match._text(doc.get("name"), "モデル名", True),
                 "query": model_match._text(doc.get("query"), "検索する言葉", False),
                 "price": model_match._price(doc.get("price")),
-                "numbers": _or_empty(model_match._numbers, doc.get("numbers") or [], []),
-                "zipper": _or_empty(model_match._zipper, doc.get("zipper"), ""),
                 "photos": photos,
+                "_has_lists": any(k in doc for k in ("words", "numbers", "exclude")),
+                "words": model_match._list(doc.get("words"), "検索ワード"),
+                "numbers": model_match._list(doc.get("numbers"), "型番", True),
+                "exclude": model_match._list(doc.get("exclude"), "除外ワード"),
                 "created_at": str(doc.get("created_at") or "")[:19],
                 "updated_at": str(doc.get("updated_at") or "")[:19]}
     except Exception:
@@ -311,11 +303,17 @@ def _apply_remote(hub: _Hub, local: dict | None, r: dict) -> dict | None:
     for f in have:
         if f not in r["photos"]:
             model_match._unlink(f)
-    return {"id": r["id"], "brand": r["brand"], "name": r["name"], "query": r["query"], "price": r["price"],
-            "numbers": r.get("numbers") or [], "zipper": r.get("zipper", ""),
-            "enabled": bool((local or {}).get("enabled", True)), "photos": photos,
-            "created_at": r["created_at"] or (local or {}).get("created_at", ""),
-            "updated_at": r["updated_at"]}
+    out = {"id": r["id"], "brand": r["brand"], "name": r["name"], "query": r["query"], "price": r["price"],
+           "enabled": bool((local or {}).get("enabled", True)), "photos": photos,
+           "created_at": r["created_at"] or (local or {}).get("created_at", ""),
+           "updated_at": r["updated_at"]}
+    for k in ("words", "numbers", "exclude"):
+        if r.get(k):
+            out[k] = list(r[k])
+        elif (local or {}).get(k):
+            # 共有の側に無い項目は、この Mac の分を必ず残す（古い版のツールが型番だけ書いた共有で検索ワードが消えた対策。2026-12-01）
+            out[k] = list(local[k])
+    return out
 
 
 def sync() -> dict:
@@ -355,6 +353,10 @@ def sync() -> dict:
                         r = _clean_remote(json.loads(hub.blob(sha).decode("utf-8")), eid)
                     except ValueError:
                         r = None
+                    if r and loc and str(loc.get("updated_at") or "")[:19] > r["updated_at"]:
+                        # この Mac のほうが新しい（共有に送れていない編集・スクリプトでの編集など）→ 共有で上書きせず、下で送る（2026-12-01）
+                        dirty.add(eid)
+                        continue
                     new = _apply_remote(hub, loc, r) if r else None
                     if not new:
                         continue

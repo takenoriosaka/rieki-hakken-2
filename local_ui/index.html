@@ -533,28 +533,20 @@
             <label for="mrPrice" class="field-label">相場 <small>メルカリで売れる値段</small></label>
             <div class="num-box"><input type="number" id="mrPrice" min="500" step="500" inputmode="numeric"><span>円</span></div>
           </div>
-        </div>
-        <details class="mr-more">
-          <summary>見分けるポイント（入れなくてもOK）</summary>
-          <p class="hint">写真の見た目だけだと、同じ色・形の別モデルも「似ている」になります。分かるものだけ入れると、違う出品を外せます。</p>
-          <div class="mr-fields">
-            <div class="mr-field">
-              <label for="mrNumbers" class="field-label">型番 <small>タグに書いてある英数字。複数はカンマ区切り</small></label>
-              <input type="text" id="mrNumbers" class="text-in" placeholder="例：MTK18A453, MTK20A4148" autocomplete="off">
-            </div>
-            <div class="mr-field">
-              <label for="mrZipper" class="field-label">ファスナーの色 <small>前のファスナー</small></label>
-              <select id="mrZipper" class="text-in">
-                <option value="auto">写真から自動で入れる</option>
-                <option value="">指定なし</option>
-                <option value="黒">黒</option>
-                <option value="金属">金属色（銀・金）</option>
-              </select>
-            </div>
+          <div class="mr-field mr-field-wide">
+            <label for="mrWords" class="field-label">検索ワード <small>この言葉でそのまま検索します（「、」か改行で区切る）</small></label>
+            <textarea id="mrWords" class="text-in mr-area" rows="2" placeholder="例：タトラス アゴルド、TATRAS AGORDO"></textarea>
           </div>
-          <p class="hint">型番が出品のタイトル・説明文・タグの写真で確認できると「型番一致」で確実に残ります。違う型番は外します。
-            ファスナーの色は Mac内AI（無料）が写真を見て確かめ、違う色は外し、分からないものは「要確認」で残します。型番が空なら、登録した写真のタグからも自動で読み取ります。</p>
-        </details>
+          <div class="mr-field mr-field-wide">
+            <label for="mrNumbers" class="field-label">型番（年式違いもまとめて） <small>年の数字が違う型番も同じモデルとして見つけます</small></label>
+            <textarea id="mrNumbers" class="text-in mr-area" rows="2" placeholder="例：MTK20A4148、MTKE21A4148-D"></textarea>
+          </div>
+          <div class="mr-field mr-field-wide">
+            <label for="mrExclude" class="field-label">除外ワード <small>商品名か説明文にこの言葉がある出品は出しません（空欄でOK）</small></label>
+            <input type="text" id="mrExclude" class="text-in" placeholder="例：キッズ、ベスト" autocomplete="off">
+          </div>
+        </div>
+        <p class="hint">検索ワードか型番を入れると、その言葉で直接探します（速く・取りこぼしが少ない）。両方空欄なら、これまでどおり「ブランド＋検索する言葉」で広く探して写真で比べます。</p>
         <div class="mr-url">
           <label for="mrUrl" class="field-label">メルカリのURLから写真を取り込む <small>売り切れの商品ページでもOK</small></label>
           <div class="mr-url-row">
@@ -599,7 +591,12 @@
         <div class="cond-card">
           <h3>最低利益額</h3>
           <div class="num-box"><input type="number" id="mrMinProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
-          <div class="hint">仕入れ値の上限は、登録した相場とこの利益額から自動で決めます</div>
+          <div class="hint">写真だけで探すモデル（検索ワード・型番なし）の仕入れ値の上限に使います</div>
+        </div>
+        <div class="cond-card">
+          <h3>仕入れ上限 <small>メルカリの売れ値の何%まで</small></h3>
+          <div class="num-box"><input type="number" id="mrBuyRatio" min="10" max="100" step="5" inputmode="numeric"><span>%</span></div>
+          <div class="hint">例：売れ値 5万円 × 60% ＝ 送料込み 3万円まで。検索ワード・型番があるモデルに使います</div>
         </div>
         <div class="cond-card">
           <h3>取得件数 <small>仕入れ先ごと</small></h3>
@@ -702,6 +699,7 @@
           <button type="button" data-sort="profit" class="on">利益額</button>
           <button type="button" data-sort="roi">利益率</button>
           <button type="button" data-sort="remain">残り時間</button>
+          <button type="button" data-sort="tier" title="登録モデル（検索ワード・型番）で探した結果を A 型番一致 → B モデル名一致 → C 写真だけ似ている の順に">一致の強さ</button>
         </div>
       </div>
       <div class="filter-row"><span class="filter-label">仕入れ先</span><div class="chips" id="sourceFilter"></div></div>
@@ -712,6 +710,7 @@
     </div>
 
     <div class="count-line" id="countLine"></div>
+    <div class="reject-line" id="rejectLine" role="status" hidden></div>
     <div class="card-grid" id="cardsContainer"></div>
   </section>
 </main>

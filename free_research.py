@@ -909,7 +909,7 @@ def parse_request(req: dict) -> dict:
             if lo is not None and hi is not None and hi > 0 and lo > hi:
                 lo, hi = hi, lo
             per = _int(lp.get("per_source"), None)
-            per = max(1, min(per, 100)) if per else None
+            per = max(1, min(per, 300)) if per else None   # 画面・my_list 側で 50〜300 の50刻みに丸めた値が来る
             terms = [str(x).strip() for x in (lp.get("terms") or []) if str(x).strip()]
             if terms:
                 # 型番・モデル名を登録したブランド: 「ブランド + 型番/モデル名」で1つずつ調べ、タイトルにそれがある出品だけ
