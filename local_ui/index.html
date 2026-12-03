@@ -16,518 +16,38 @@
     <div class="brand-mark" aria-hidden="true">¥</div>
     <div class="header-text">
       <h1>利益発見ツール2</h1>
-      <p>メルカリより安く仕入れられる商品を探します</p>
+      <p>登録したモデルを、メルカリより安く仕入れられる所から探します</p>
     </div>
     <nav class="header-nav">
-      <button type="button" class="nav-btn" id="navHome" onclick="showHome()">🏠 はじめに</button>
-      <button type="button" class="nav-btn" id="navList" onclick="showList()">マイブランド</button>
       <button type="button" class="nav-btn" id="navModel" onclick="showModels()">モデル登録</button>
-      <button type="button" class="nav-btn" id="navFree" onclick="showFree()">自由に探す</button>
-      <button type="button" class="nav-btn" id="navSetup" onclick="showSetup()">型番で探す</button>
       <button type="button" class="nav-btn" id="navResults" onclick="showResultsView()" hidden>結果を見る</button>
       <button type="button" class="nav-btn nav-running" id="navProgress" onclick="showView('progress')" hidden>調査中…</button>
-      <button type="button" class="nav-btn nav-help" id="navHelp" onclick="openGuide(true)">❔ 使い方</button>
+      <button type="button" class="nav-btn nav-help" id="navHelp" onclick="openGuide()">❔ 使い方</button>
     </nav>
   </div>
 </header>
 
 <main class="wrap">
-  <!-- ───────── はじめに（何をしたい？の3択） ───────── -->
-  <section id="homeView" class="view" hidden>
-    <div class="home-head">
-      <h2>何をしたいですか？</h2>
-      <p>えらぶと、その画面に進みます。上のボタンからいつでもここに戻れます。</p>
-    </div>
-    <div class="last-banner" id="lastBannerHome" hidden></div>
-    <div class="home-cards">
-      <button type="button" class="home-card home-main" onclick="showList()">
-        <span class="home-badge">おすすめ</span>
-        <span class="home-icon" aria-hidden="true">⭐</span>
-        <span class="home-title">登録したブランドで探す</span>
-        <span class="home-desc">よく仕入れるブランドを登録しておき、まとめて探します</span>
-        <span class="home-go">はじめる →</span>
-      </button>
-      <button type="button" class="home-card" onclick="showModels()">
-        <span class="home-icon" aria-hidden="true">📷</span>
-        <span class="home-title">登録したモデルを写真で探す</span>
-        <span class="home-desc">モデルごとに写真と相場を登録しておき、写真が同じ出品だけを、その相場で探します</span>
-        <span class="home-go">はじめる →</span>
-      </button>
-      <button type="button" class="home-card" onclick="showFree()">
-        <span class="home-icon" aria-hidden="true">🔍</span>
-        <span class="home-title">ブランドとジャンルを自由に入れて探す</span>
-        <span class="home-desc">その場でブランドとジャンル（ジャケット・バッグなど）を入れて探します</span>
-        <span class="home-go">はじめる →</span>
-      </button>
-      <button type="button" class="home-card" onclick="showSetup()">
-        <span class="home-icon" aria-hidden="true">🔢</span>
-        <span class="home-title">型番で細かく探す <small>慣れた人向け</small></span>
-        <span class="home-desc">ツールに入っているモデル・型番から、ジャンル → ブランド → 型番の順に選びます</span>
-        <span class="home-go">はじめる →</span>
-      </button>
-    </div>
-  </section>
-
-  <!-- ───────── 条件選択（ステップ式） ───────── -->
-  <section id="setupView" class="view">
-    <div class="mode-bar">
-      <span class="mode-now">型番で細かく探す（慣れた人向け）：ツールに入っているモデル・型番で探します</span>
-      <button type="button" class="link-btn" onclick="showHome()">← ほかの探し方にする</button>
-    </div>
-    <button type="button" class="ml-linkbox" data-ml-link hidden onclick="showList()"></button>
-    <ol class="stepper" id="stepper">
-      <li class="stp" data-step="1"><button type="button" onclick="goStep(1)"><span class="dot">1</span><span class="stp-label">ジャンル</span></button></li>
-      <li class="stp-line" aria-hidden="true"></li>
-      <li class="stp" data-step="2"><button type="button" onclick="goStep(2)"><span class="dot">2</span><span class="stp-label">ブランド</span></button></li>
-      <li class="stp-line" aria-hidden="true"></li>
-      <li class="stp" data-step="3"><button type="button" onclick="goStep(3)"><span class="dot">3</span><span class="stp-label">モデル・型番</span></button></li>
-      <li class="stp-line" aria-hidden="true"></li>
-      <li class="stp" data-step="4"><button type="button" onclick="goStep(4)"><span class="dot">4</span><span class="stp-label">利益の条件</span></button></li>
-    </ol>
-    <div class="step-count" id="stepCount">ステップ 1 / 4</div>
-
-    <div class="selbar" id="selBar"></div>
-
+  <!-- ───────── モデル登録（model_match.py / model_reg.js） ───────── -->
+  <section id="modelView" class="view">
     <div class="last-banner" id="lastBanner" hidden></div>
-
-    <!-- ステップ1 -->
-    <section class="step" data-step="1">
-      <div class="step-head">
-        <h2>どのジャンルを調べますか？</h2>
-        <p>いくつでも選べます。カードをタップすると選択／解除できます。</p>
-      </div>
-      <div class="toolbar">
-        <button type="button" class="ghost-btn" onclick="toggleGroup('categories', true)">すべて選択</button>
-        <button type="button" class="ghost-btn" onclick="toggleGroup('categories', false)">すべて解除</button>
-      </div>
-      <div class="genre-grid" id="genreGrid"></div>
-    </section>
-
-    <!-- ステップ2 -->
-    <section class="step" data-step="2" hidden>
-      <div class="step-head">
-        <h2>どのブランドを調べますか？</h2>
-        <p>選んだジャンルのブランドだけを表示しています。</p>
-      </div>
-      <div class="toolbar">
-        <button type="button" class="ghost-btn" onclick="toggleGroup('brands', true)">すべて選択</button>
-        <button type="button" class="ghost-btn" onclick="toggleGroup('brands', false)">すべて解除</button>
-        <span class="toolbar-note" id="brandCountNote"></span>
-      </div>
-      <div id="brandGroups"></div>
-    </section>
-
-    <!-- ステップ3 -->
-    <section class="step" data-step="3" hidden>
-      <div class="step-head">
-        <h2>モデル名・型番で絞りますか？ <span class="optional">任意</span></h2>
-        <p>選ばなくても大丈夫です。<strong>何も選ばずに「次へ」で、ブランド全体を調べます。</strong>選ぶと、そのモデル・型番で個別に検索して絞り込みます。</p>
-      </div>
-      <div class="free-box">
-        <label for="freeNumbers" class="field-label">型番を直接入力（カンマ区切り）</label>
-        <input type="text" id="freeNumbers" class="text-in" placeholder="例: 2531.80, RB3025" autocomplete="off">
-        <div class="hint">入力した型番は、型番の形から分かるブランドで検索します（分からない場合は選択中の全ブランドで検索）</div>
-      </div>
-      <div class="toolbar">
-        <button type="button" class="ghost-btn" onclick="setAllDetails(true)">すべて開く</button>
-        <button type="button" class="ghost-btn" onclick="setAllDetails(false)">すべて閉じる</button>
-        <button type="button" class="ghost-btn" onclick="clearModels()">モデル・型番の選択をすべて解除</button>
-      </div>
-      <div id="modelGroups"></div>
-    </section>
-
-    <!-- ステップ4 -->
-    <section class="step" data-step="4" hidden>
-      <div class="step-head">
-        <h2>利益の条件を決めましょう</h2>
-        <p>迷ったら、そのままで大丈夫です。</p>
-      </div>
-
-      <div class="cond-grid">
-        <div class="cond-card">
-          <h3>最低利益額</h3>
-          <div class="slider-row">
-            <input type="range" id="minProfitRange" min="0" max="30000" step="500" aria-label="最低利益額">
-            <div class="num-box"><input type="number" id="minProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
-          </div>
-          <div class="hint">この金額以上もうかりそうな商品だけ出します</div>
-        </div>
-      </div>
-
-      <details class="adv" id="setupAdv">
-        <summary><span class="adv-title">⚙️ 詳しい設定</span><span class="adv-sub" id="setupAdvSub"></span></summary>
-      <div class="cond-grid">
-        <div class="cond-card">
-          <h3>最低利益率</h3>
-          <div class="slider-row">
-            <input type="range" id="minRoiRange" min="0" max="200" step="5" aria-label="最低利益率">
-            <div class="num-box"><input type="number" id="minRoi" min="0" step="5" inputmode="numeric"><span>%</span></div>
-          </div>
-          <div class="hint">0% なら利益率では絞りません</div>
-        </div>
-        <div class="cond-card">
-          <h3>オークション残り時間 <small>ヤフオクの入札形式のみ</small></h3>
-          <div class="seg" id="hoursSeg"></div>
-          <label class="switch-line"><input type="checkbox" id="auctionOnly"> <span>オークション形式の商品だけにする</span></label>
-          <div class="hint">即決・フリマの商品には関係ありません</div>
-        </div>
-        <div class="cond-card" id="photoOcrCard" hidden>
-          <h3>写真のタグから型番を読む <small>無料</small></h3>
-          <label class="switch-line"><input type="checkbox" id="photoOcr"> <span>写真のタグから型番を読む（無料）</span></label>
-          <div class="hint">タイトルに型番が無いとき、写真のタグの文字を読みます</div>
-        </div>
-        <div class="cond-card" id="photoLocalCard" hidden>
-          <h3>写真で傷・汚れをチェック <small>無料・時間がかかる</small></h3>
-          <label class="switch-line"><input type="checkbox" id="photoLocal"> <span>写真で傷・汚れをチェック（無料・時間がかかる）</span></label>
-          <div class="hint" id="photoLocalHint">もうかりそうな商品の写真を見て、傷・汚れがあれば相場を下げて計算します（1件数十秒。参考程度に）</div>
-          <div class="hint warn" id="photoLocalReason" hidden></div>
-        </div>
-        <div class="cond-card" id="photoCheckCard" hidden>
-          <h3>写真をAIでくわしく確認 <small>有料</small></h3>
-          <label class="switch-line"><input type="checkbox" id="photoCheck"> <span>写真をAIでくわしく確認（有料）</span></label>
-          <div class="hint">1件約6〜10円（1回の上限1,000円）。毎回オフから始まります</div>
-        </div>
-        <div class="cond-card">
-          <h3>取得件数 <small>仕入れ先ごと</small></h3>
-          <div class="seg seg-presets" id="perSourceSeg"></div>
-          <div class="eta" id="etaLine"></div>
-        </div>
-      </div>
-
-      <div class="sub-head">
-        <h3>仕入れ先</h3>
-        <span class="toolbar">
-          <button type="button" class="ghost-btn" onclick="toggleGroup('sources', true)">すべて選択</button>
-          <button type="button" class="ghost-btn" onclick="toggleGroup('sources', false)">すべて解除</button>
-        </span>
-      </div>
-      <div class="source-grid" id="sourceGrid"></div>
-      <label class="switch-line" id="shoppingNewLine"><input type="checkbox" id="shoppingNew" data-shopping-new> <span>Yahoo!ショッピングは新品も含める（ふだんは中古だけ）</span></label>
-      </details>
-
-      <div class="final-box">
-        <h3>この内容でリサーチします</h3>
-        <dl class="final-summary" id="finalSummary"></dl>
-        <div class="final-line" id="finalLine"></div>
-        <button type="button" class="start-btn" id="startBtn" onclick="startResearch()">🔍 リサーチ開始</button>
-        <div class="error-line" id="errorLine" role="alert"></div>
-      </div>
-    </section>
-
-    <nav class="step-nav">
-      <button type="button" class="nav-back" id="backBtn" onclick="goStep(currentStep - 1)">← 戻る</button>
-      <div class="nav-reason" id="navReason" role="status"></div>
-      <button type="button" class="nav-next" id="nextBtn" onclick="goStep(currentStep + 1)">次へ →</button>
-    </nav>
-  </section>
-
-  <!-- ───────── フリーリサーチ ───────── -->
-  <section id="freeView" class="view" hidden>
-    <div class="mode-bar">
-      <span class="mode-now">自由に探す：ブランドとジャンルを入れて探します</span>
-      <button type="button" class="link-btn" onclick="showHome()">← ほかの探し方にする</button>
-    </div>
-    <button type="button" class="ml-linkbox" data-ml-link hidden onclick="showList()"></button>
-    <div class="last-banner" id="lastBannerFree" hidden></div>
-    <section class="step">
-      <div class="step-head">
-        <h2>ブランドとジャンルを入れて探す</h2>
-        <p>相場はメルカリで売れた値段から出します。</p>
-      </div>
-
-      <div class="free-block">
-        <label for="freeBrandInput" class="field-label">ブランド <small>複数可（「、」区切り）</small></label>
-        <div class="free-brand-row">
-          <input type="text" id="freeBrandInput" class="text-in" list="freeBrandList" placeholder="例: ポールスミス、グッチ" autocomplete="off">
-          <button type="button" class="ghost-btn" onclick="addFreeBrandFromInput()">追加</button>
-        </div>
-        <datalist id="freeBrandList"></datalist>
-        <div class="chips free-picked" id="freeBrandPicked"></div>
-        <div class="mg-label" id="freeSuggestLabel">よく利益が出ているブランド</div>
-        <div class="chips" id="freeBrandSuggest"></div>
-      </div>
-
-      <div class="free-block">
-        <div class="field-label">ジャンル（アイテムの種類） <small>複数可</small></div>
-        <div class="chips" id="freeGenreChips"></div>
-        <div class="hint" id="freeGenreHint"></div>
-        <label for="freeCustomGenre" class="field-label free-sub">ほかのジャンルを入力 <small>空欄でOK</small></label>
-        <input type="text" id="freeCustomGenre" class="text-in" placeholder="例: ベスト、ポロシャツ" autocomplete="off">
-      </div>
-
-      <div class="cond-grid">
-        <div class="cond-card">
-          <h3>仕入れ値の範囲 <small>送料込み</small></h3>
-          <div class="price-range">
-            <div class="num-box"><input type="number" id="freePriceMin" min="0" step="500" inputmode="numeric"><span>円</span></div>
-            <span class="range-sep">〜</span>
-            <div class="num-box"><input type="number" id="freePriceMax" min="0" step="500" inputmode="numeric"><span>円</span></div>
-          </div>
-        </div>
-        <div class="cond-card">
-          <h3>最低利益額</h3>
-          <div class="num-box"><input type="number" id="freeMinProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
-        </div>
-      </div>
-
-      <details class="adv" id="freeAdv">
-        <summary><span class="adv-title">⚙️ 詳しい設定</span><span class="adv-sub" id="freeAdvSub"></span></summary>
-      <div class="cond-grid">
-        <div class="cond-card">
-          <h3>メンズ / レディース</h3>
-          <div class="seg" id="freeGenderSeg"></div>
-          <div class="hint">分からない商品は「性別不明」として残します</div>
-        </div>
-        <div class="cond-card">
-          <h3>最低利益率</h3>
-          <div class="num-box"><input type="number" id="freeMinRoi" min="0" step="5" inputmode="numeric"><span>%</span></div>
-        </div>
-        <div class="cond-card">
-          <h3>取得件数 <small>仕入れ先ごと</small></h3>
-          <div class="seg seg-presets" id="freePerSourceSeg"></div>
-        </div>
-        <div class="cond-card">
-          <h3>写真の確認</h3>
-          <label class="switch-line" id="freePhotoOcrLine"><input type="checkbox" id="freePhotoOcr"> <span>写真のタグから型番を読む（無料）</span></label>
-          <label class="switch-line" id="freePhotoLocalLine"><input type="checkbox" id="freePhotoLocal"> <span>写真で傷・汚れをチェック（無料・時間がかかる）</span></label>
-          <label class="switch-line" id="freePhotoCheckLine"><input type="checkbox" id="freePhotoCheck"> <span>写真をAIでくわしく確認（有料・毎回オフから）</span></label>
-        </div>
-      </div>
-
-      <div class="sub-head">
-        <h3>仕入れ先</h3>
-        <span class="toolbar">
-          <button type="button" class="ghost-btn" onclick="toggleGroup('sources', true)">すべて選択</button>
-          <button type="button" class="ghost-btn" onclick="toggleGroup('sources', false)">すべて解除</button>
-        </span>
-      </div>
-      <div class="source-grid" id="freeSourceGrid"></div>
-      <label class="switch-line"><input type="checkbox" id="freeShoppingNew" data-shopping-new> <span>Yahoo!ショッピングは新品も含める（ふだんは中古だけ）</span></label>
-      </details>
-
-      <div class="final-box">
-        <h3>この内容で探します</h3>
-        <dl class="final-summary" id="freeSummary"></dl>
-        <div class="final-line" id="freeFinalLine"></div>
-        <button type="button" class="start-btn" id="freeStartBtn" onclick="startFreeResearch()">🔍 リサーチ開始</button>
-        <div class="error-line" id="freeErrorLine" role="alert"></div>
-      </div>
-    </section>
-  </section>
-
-  <!-- ───────── マイブランド登録（旧名: 仕入れリスト。my_list.json。my_list.js） ───────── -->
-  <section id="listView" class="view" hidden>
-    <div class="mode-bar">
-      <span class="mode-now">登録したブランドで探す：よく仕入れるブランドを登録して、まとめて探します</span>
-      <button type="button" class="link-btn" onclick="mlScrollResearch()">リサーチへ進む ↓</button>
-    </div>
-    <div class="last-banner" id="lastBannerList" hidden></div>
-
-    <div class="ml-intro" id="mlIntro">
-      <button type="button" class="ml-intro-toggle" id="mlIntroToggle" onclick="mlToggleIntro()" aria-expanded="true">
-        <span class="ml-intro-title">🌱 あなた専用の仕入れブランド帳</span>
-        <span class="ml-intro-act" id="mlIntroAct">たたむ ▲</span>
-      </button>
-      <div class="ml-intro-body" id="mlIntroBody">
-        <p class="ml-intro-note">① ブランドを登録 → ② 下の「リサーチ開始」で、「リサーチする」にしたブランドをまとめて調べます。</p>
-      </div>
-    </div>
-
-    <section class="step">
-      <div class="step-head">
-        <h2>① ブランドを登録</h2>
-        <p>ブランドだけ入れれば登録できます。</p>
-      </div>
-
-      <div class="ml-quick" id="mlQuick">
-        <div class="ml-quick-row">
-          <div class="ml-quick-name">
-            <label for="mlQuickName" class="field-label">ブランド <small>必須</small></label>
-            <input type="text" id="mlQuickName" class="text-in" list="mlQuickList" placeholder="例: グッチ、バーバリー" autocomplete="off" enterkeyhint="done">
-            <datalist id="mlQuickList"></datalist>
-          </div>
-        </div>
-        <div class="field-label ml-sub">ジャンル <small>いくつでも・選ばなければおまかせ</small></div>
-        <div class="chips" id="mlQuickGenres"></div>
-        <details class="adv adv-small" id="mlQuickAdv">
-          <summary><span class="adv-title">⚙️ 詳しく登録（型番・モデル名・金額・検索数）</span></summary>
-        <div class="ml-quick-row ml-row2">
-          <div class="ml-quick-term">
-            <label for="mlQuickNumbers" class="field-label">型番 <small>空欄OK・複数は「、」かスペースで区切る</small></label>
-            <input type="text" id="mlQuickNumbers" class="text-in" placeholder="例: M41526" autocomplete="off" enterkeyhint="done">
-          </div>
-          <div class="ml-quick-term">
-            <label for="mlQuickModels" class="field-label">モデル名 <small>空欄OK・複数は「、」で区切る</small></label>
-            <input type="text" id="mlQuickModels" class="text-in" placeholder="例: スピーディ30" autocomplete="off" enterkeyhint="done">
-          </div>
-        </div>
-        <div class="ml-quick-row ml-row2">
-          <div class="ml-quick-price">
-            <label for="mlQuickMin" class="field-label">下限金額 <small>空欄OK</small></label>
-            <div class="num-box"><input type="number" id="mlQuickMin" min="0" step="500" inputmode="numeric" placeholder="なし" enterkeyhint="done"><span>円</span></div>
-          </div>
-          <div class="ml-quick-price">
-            <label for="mlQuickMax" class="field-label">上限金額 <small>送料込み・空欄OK</small></label>
-            <div class="num-box"><input type="number" id="mlQuickMax" min="0" step="500" inputmode="numeric" placeholder="なし" enterkeyhint="done"><span>円</span></div>
-          </div>
-          <div class="ml-quick-per">
-            <label for="mlQuickPer" class="field-label">検索数 <small>仕入れ先1か所あたり</small></label>
-            <select id="mlQuickPer" class="text-in"></select>
-          </div>
-        </div>
-        </details>
-        <div class="ml-quick-btnrow"><button type="button" class="primary-btn ml-quick-add" id="mlQuickAddBtn" onclick="mlQuickAdd()">＋ 登録する</button></div>
-        <div class="ml-quick-msg" id="mlQuickMsg" role="status" aria-live="polite"></div>
-      </div>
-
-      <div class="ml-top">
-        <div class="ml-count" id="mlCount">読み込み中…</div>
-      </div>
-
-      <div class="ml-tools">
-        <input type="search" id="mlSearch" class="text-in" placeholder="🔍 ブランド名で探す" autocomplete="off">
-        <div class="seg" id="mlFilterSeg"></div>
-      </div>
-      <div class="toolbar">
-        <button type="button" class="ghost-btn" data-ml-all="on">すべて「リサーチする」</button>
-        <button type="button" class="ghost-btn" data-ml-all="off">すべて「しない」</button>
-      </div>
-      <div class="ml-list" id="mlGroups"></div>
-      <div class="hint ml-flash" id="mlFlash" role="status"></div>
-    </section>
-
-    <section class="step" id="mlResearch">
-      <div class="step-head">
-        <h2>② リサーチ開始</h2>
-        <p>「リサーチする」にしたブランドを順番に調べます。途中で中止もできます。</p>
-      </div>
-      <div class="free-block">
-        <label for="mlTarget" class="field-label">調べるブランド</label>
-        <select id="mlTarget" class="text-in"></select>
-        <div class="hint warn" id="mlWarn" hidden></div>
-      </div>
-
-      <div class="cond-grid">
-        <div class="cond-card">
-          <h3>仕入れ値の範囲 <small>送料込み</small></h3>
-          <div class="price-range">
-            <div class="num-box"><input type="number" id="mlPriceMin" min="0" step="500" inputmode="numeric"><span>円</span></div>
-            <span class="range-sep">〜</span>
-            <div class="num-box"><input type="number" id="mlPriceMax" min="0" step="500" inputmode="numeric"><span>円</span></div>
-          </div>
-          <div class="hint">金額を登録したブランドは、そちらを使います</div>
-        </div>
-        <div class="cond-card">
-          <h3>最低利益額</h3>
-          <div class="num-box"><input type="number" id="mlMinProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
-        </div>
-      </div>
-
-      <details class="adv" id="mlAdv">
-        <summary><span class="adv-title">⚙️ 詳しい設定</span><span class="adv-sub" id="mlAdvSub"></span></summary>
-      <div class="cond-grid">
-        <div class="cond-card">
-          <h3>メンズ / レディース</h3>
-          <div class="seg" id="mlGenderSeg"></div>
-        </div>
-        <div class="cond-card">
-          <h3>最低利益率</h3>
-          <div class="num-box"><input type="number" id="mlMinRoi" min="0" step="5" inputmode="numeric"><span>%</span></div>
-        </div>
-        <div class="cond-card">
-          <h3>取得件数 <small>仕入れ先ごと</small></h3>
-          <div class="seg seg-presets" id="mlPerSourceSeg"></div>
-          <div class="hint">ブランドが多いときは「少なめ」がおすすめです</div>
-        </div>
-        <div class="cond-card">
-          <h3>写真の確認</h3>
-          <label class="switch-line" id="mlPhotoOcrLine"><input type="checkbox" id="mlPhotoOcr"> <span>写真のタグから型番を読む（無料）</span></label>
-          <label class="switch-line" id="mlPhotoLocalLine"><input type="checkbox" id="mlPhotoLocal"> <span>写真で傷・汚れをチェック（無料・時間がかかる）</span></label>
-          <label class="switch-line" id="mlPhotoCheckLine"><input type="checkbox" id="mlPhotoCheck"> <span>写真をAIでくわしく確認（有料・毎回オフから）</span></label>
-        </div>
-      </div>
-
-      <div class="sub-head">
-        <h3>仕入れ先</h3>
-        <span class="toolbar">
-          <button type="button" class="ghost-btn" onclick="toggleGroup('sources', true)">すべて選択</button>
-          <button type="button" class="ghost-btn" onclick="toggleGroup('sources', false)">すべて解除</button>
-        </span>
-      </div>
-      <div class="source-grid" id="mlSourceGrid"></div>
-      <label class="switch-line"><input type="checkbox" id="mlShoppingNew" data-shopping-new> <span>Yahoo!ショッピングは新品も含める（ふだんは中古だけ）</span></label>
-      </details>
-
-      <div class="final-box">
-        <h3>この内容で探します</h3>
-        <dl class="final-summary" id="mlSummary"></dl>
-        <div class="final-line" id="mlFinalLine"></div>
-        <button type="button" class="start-btn" id="mlStartBtn" onclick="mlStartResearch()">🔍 リサーチ開始</button>
-        <div class="error-line" id="mlErrorLine" role="alert"></div>
-      </div>
-    </section>
-  </section>
-
-  <!-- ───────── モデル登録（写真と相場を登録して、写真が同じ出品だけ探す。model_match.py / model_reg.js） ───────── -->
-  <section id="modelView" class="view" hidden>
-    <div class="mode-bar">
-      <span class="mode-now">登録したモデルを写真で探す：写真が同じ出品だけを、自分で入れた相場で計算します</span>
-      <button type="button" class="link-btn" onclick="mrScrollResearch()">リサーチへ進む ↓</button>
-    </div>
     <div class="hint warn" id="mrUnavailable" hidden>この Mac では写真の照合が使えません（macOS と、写真の文字読み取りと同じ部品が必要です）。</div>
-
-    <section class="step mr-share" id="mrShare">
-      <div class="mr-share-head">
-        <b>🌐 みんなで共有</b>
-        <span id="mrShareState" class="mr-share-state"></span>
-        <span class="toolbar">
-          <button type="button" class="ghost-btn" id="mrShareSync" hidden>今すぐ同期</button>
-          <button type="button" class="link-btn" id="mrShareToggle"></button>
-        </span>
-      </div>
-      <div class="hint" id="mrShareMsg" role="status"></div>
-      <div class="mr-share-body" id="mrShareBody" hidden>
-        <p class="hint" id="mrShareHelp"></p>
-        <div class="mr-share-form" id="mrShareForm">
-          <div class="mr-field">
-            <label for="mrShareUrl" class="field-label">共有のURL</label>
-            <input type="url" id="mrShareUrl" class="text-in" placeholder="https://github.com/名前/置き場所" autocomplete="off">
-          </div>
-          <div class="mr-field">
-            <label for="mrShareKey" class="field-label">合言葉 <small>もらった文字をそのまま貼る</small></label>
-            <input type="password" id="mrShareKey" class="text-in" autocomplete="off">
-          </div>
-          <button type="button" class="primary-btn" id="mrShareConnect">つなぐ</button>
-        </div>
-        <div id="mrShareOn" hidden>
-          <button type="button" class="ghost-btn" id="mrShareCopy">共有のURLをコピー</button>
-          <button type="button" class="ghost-btn" id="mrShareOff">共有をやめる</button>
-          <span class="hint" id="mrShareOffAsk" hidden>この Mac の登録は残ります。やめますか？
-            <button type="button" class="ghost-btn" id="mrShareOffYes">やめる</button>
-            <button type="button" class="ghost-btn" id="mrShareOffNo">やめない</button></span>
-        </div>
-      </div>
-    </section>
 
     <section class="step">
       <div class="step-head">
         <h2>① モデルを登録</h2>
-        <p>売れると分かっているモデルの写真と、メルカリでの相場を入れます。写真は正面から全体が写ったものを。角度や色が違う写真も足すと見つけやすくなります。</p>
+        <p>売れると分かっているモデルを登録します。ブランド・モデル名・相場（メルカリで売れる値段）・写真を入れてください。</p>
       </div>
       <div class="mr-form" id="mrForm">
         <div class="mr-fields">
           <div class="mr-field">
             <label for="mrBrand" class="field-label">ブランド</label>
-            <input type="text" id="mrBrand" class="text-in" list="mrBrandList" placeholder="例：イヴ・サンローラン" autocomplete="off">
+            <input type="text" id="mrBrand" class="text-in" list="mrBrandList" placeholder="例：タトラス" autocomplete="off">
             <datalist id="mrBrandList"></datalist>
           </div>
           <div class="mr-field">
             <label for="mrName" class="field-label">モデル名 <small>自分で分かる呼び名でOK</small></label>
-            <input type="text" id="mrName" class="text-in" placeholder="例：ジラフ柄 クラッチ" autocomplete="off">
-          </div>
-          <div class="mr-field">
-            <label for="mrQuery" class="field-label">検索する言葉 <small>空欄ならブランド名だけ</small></label>
-            <input type="text" id="mrQuery" class="text-in" placeholder="例：クラッチバッグ" autocomplete="off">
+            <input type="text" id="mrName" class="text-in" placeholder="例：アゴルド" autocomplete="off">
           </div>
           <div class="mr-field mr-field-price">
             <label for="mrPrice" class="field-label">相場 <small>メルカリで売れる値段</small></label>
@@ -538,7 +58,7 @@
             <textarea id="mrWords" class="text-in mr-area" rows="2" placeholder="例：タトラス アゴルド、TATRAS AGORDO"></textarea>
           </div>
           <div class="mr-field mr-field-wide">
-            <label for="mrNumbers" class="field-label">型番（年式違いもまとめて） <small>年の数字が違う型番も同じモデルとして見つけます</small></label>
+            <label for="mrNumbers" class="field-label">型番 <small>年の数字が違う型番も同じモデルとして見つけます（空欄でOK）</small></label>
             <textarea id="mrNumbers" class="text-in mr-area" rows="2" placeholder="例：MTK20A4148、MTKE21A4148-D"></textarea>
           </div>
           <div class="mr-field mr-field-wide">
@@ -546,7 +66,14 @@
             <input type="text" id="mrExclude" class="text-in" placeholder="例：キッズ、ベスト" autocomplete="off">
           </div>
         </div>
-        <p class="hint">検索ワードか型番を入れると、その言葉で直接探します（速く・取りこぼしが少ない）。両方空欄なら、これまでどおり「ブランド＋検索する言葉」で広く探して写真で比べます。</p>
+        <details class="adv adv-small">
+          <summary><span class="adv-title">検索ワードも型番も入れないとき</span></summary>
+          <div class="mr-field">
+            <label for="mrQuery" class="field-label">検索する言葉 <small>空欄ならブランド名だけ</small></label>
+            <input type="text" id="mrQuery" class="text-in" placeholder="例：クラッチバッグ" autocomplete="off">
+          </div>
+          <p class="hint">検索ワードと型番が両方空欄のモデルは、「ブランド＋この言葉」で広く探して、写真が似ている出品だけを出します（時間がかかり、取りこぼしも出やすいので、できるだけ検索ワードを入れてください）。</p>
+        </details>
         <div class="mr-url">
           <label for="mrUrl" class="field-label">メルカリのURLから写真を取り込む <small>売り切れの商品ページでもOK</small></label>
           <div class="mr-url-row">
@@ -581,7 +108,7 @@
     <section class="step" id="mrResearch">
       <div class="step-head">
         <h2>② リサーチ開始</h2>
-        <p>「探す」にしたモデルを仕入れ先で検索し、写真が同じ出品だけを結果に出します。</p>
+        <p>「探す」にしたモデルを仕入れ先で検索して、同じモデルの出品を探します。</p>
       </div>
       <div class="free-block">
         <label for="mrTarget" class="field-label">調べるモデル</label>
@@ -589,19 +116,19 @@
       </div>
       <div class="cond-grid">
         <div class="cond-card">
-          <h3>最低利益額</h3>
-          <div class="num-box"><input type="number" id="mrMinProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
-          <div class="hint">写真だけで探すモデル（検索ワード・型番なし）の仕入れ値の上限に使います</div>
-        </div>
-        <div class="cond-card">
           <h3>仕入れ上限 <small>メルカリの売れ値の何%まで</small></h3>
           <div class="num-box"><input type="number" id="mrBuyRatio" min="10" max="100" step="5" inputmode="numeric"><span>%</span></div>
-          <div class="hint">例：売れ値 5万円 × 60% ＝ 送料込み 3万円まで。検索ワード・型番があるモデルに使います</div>
+          <div class="hint">例：売れ値 5万円 × 60% ＝ 送料込み 3万円まで</div>
         </div>
         <div class="cond-card">
           <h3>取得件数 <small>仕入れ先ごと</small></h3>
           <div class="seg seg-presets" id="mrPerSourceSeg"></div>
           <div class="hint">多いほど見つかりやすく、時間がかかります</div>
+        </div>
+        <div class="cond-card" id="mrMinProfitCard" hidden>
+          <h3>最低利益額 <small>写真だけで探すモデル用</small></h3>
+          <div class="num-box"><input type="number" id="mrMinProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
+          <div class="hint">検索ワード・型番が無いモデルは、この利益が出る値段までを探します</div>
         </div>
       </div>
       <div class="sub-head"><h3>仕入れ先</h3></div>
@@ -632,13 +159,13 @@
       </div>
 
       <div class="now-box">
-        <div class="now-label">いま調べているブランド</div>
+        <div class="now-label">いま調べているモデル</div>
         <div class="now-brand" id="nowBrand">準備中…</div>
         <div class="now-keyword" id="nowKeyword"></div>
       </div>
 
       <div class="big-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="bigBar"><div class="big-bar-fill" id="barFill"></div></div>
-      <div class="bar-caption"><span id="kwCount">0 / 0 キーワード</span><span id="pctText">0%</span></div>
+      <div class="bar-caption"><span id="kwCount">0 / 0</span><span id="pctText">0%</span></div>
 
       <div class="stat-row">
         <div class="stat"><div class="stat-label">経過時間</div><div class="stat-value" id="elapsedText">0分0秒</div></div>
@@ -646,14 +173,14 @@
         <div class="stat stat-found"><div class="stat-label">見つかった候補</div><div class="stat-value" id="foundText">0件</div></div>
       </div>
       <div class="live-jump" id="liveJump" hidden>
-        <button type="button" class="primary-btn" id="liveJumpBtn" onclick="showResultsView()">見つかった案件を今すぐ見る</button>
-        <div class="hint center">リサーチは裏で続きます。新しく見つかった案件は結果の画面に追加されます。</div>
+        <button type="button" class="primary-btn" id="liveJumpBtn" onclick="showResultsView()">見つかった商品を今すぐ見る</button>
+        <div class="hint center">リサーチは裏で続きます。新しく見つかった商品は結果の画面に追加されます。</div>
       </div>
       <div class="hint center photo-stats" id="photoStats" hidden></div>
       <div class="hint center" id="progressNote">終わったら Mac の通知と音でお知らせします。</div>
       <div class="progress-actions" id="progressActions" hidden>
         <button type="button" class="primary-btn" onclick="showResultsView()">結果を見る</button>
-        <button type="button" class="ghost-btn" onclick="backToConditions()">条件を変えて再検索</button>
+        <button type="button" class="ghost-btn" onclick="showModels()">モデル登録にもどる</button>
       </div>
 
       <details class="log-box">
@@ -671,13 +198,8 @@
         <div class="result-meta" id="resultMeta"></div>
       </div>
       <div class="result-head-btns">
-        <button type="button" class="primary-btn" onclick="backToConditions()">条件を変えて再検索</button>
-        <button type="button" class="ghost-btn" onclick="showHome()">はじめにもどる</button>
+        <button type="button" class="primary-btn" onclick="showModels()">モデル登録にもどる</button>
       </div>
-    </div>
-    <div class="hist-row" id="histRow" hidden>
-      <label for="histSelect" class="filter-label">表示する結果</label>
-      <select id="histSelect" class="text-in hist-select"></select>
     </div>
 
     <div class="live-banner" id="liveBanner" hidden>
@@ -696,17 +218,14 @@
       <div class="filter-row">
         <span class="filter-label">並べ替え</span>
         <div class="seg" id="sortSeg">
-          <button type="button" data-sort="profit" class="on">利益額</button>
-          <button type="button" data-sort="roi">利益率</button>
+          <button type="button" data-sort="tier" class="on" title="A 型番一致 → B モデル名一致 → C 写真だけ似ている の順">一致の強さ</button>
+          <button type="button" data-sort="profit">利益額</button>
           <button type="button" data-sort="remain">残り時間</button>
-          <button type="button" data-sort="tier" title="登録モデル（検索ワード・型番）で探した結果を A 型番一致 → B モデル名一致 → C 写真だけ似ている の順に">一致の強さ</button>
         </div>
       </div>
+      <div class="filter-row" id="confFilterRow" hidden><span class="filter-label">一致の強さ</span><div class="chips" id="confFilter"></div></div>
+      <div class="filter-row"><span class="filter-label">モデル</span><div class="chips" id="genreFilter"></div></div>
       <div class="filter-row"><span class="filter-label">仕入れ先</span><div class="chips" id="sourceFilter"></div></div>
-      <div class="filter-row"><span class="filter-label">ジャンル</span><div class="chips" id="genreFilter"></div></div>
-      <div class="filter-row" id="confFilterRow" hidden><span class="filter-label">相場の確かさ</span><div class="chips" id="confFilter"></div></div>
-      <div class="filter-row" id="markFilterRow" hidden><span class="filter-label">印</span><div class="chips" id="markFilter"></div>
-        <label class="switch-line mark-hide"><input type="checkbox" id="hideSeen"> <span>見たものを隠す</span></label></div>
     </div>
 
     <div class="count-line" id="countLine"></div>
@@ -719,9 +238,9 @@
   <div class="guide-box" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
     <h2 id="guideTitle">使い方は3ステップ</h2>
     <ol class="guide-steps">
-      <li><span class="g-num">1</span><div><b>ブランドを登録</b><p>「マイブランド」で、仕入れたいブランドとジャンルを登録します。最初から多くのブランドが入っています。一覧から選んで、スイッチを「リサーチする」にするだけでもOKです。</p></div></li>
-      <li><span class="g-num">2</span><div><b>リサーチ開始</b><p>「リサーチ開始」を押すと、ヤフオク・ラクマなどで安い商品を探します。終わったら Mac の通知と音でお知らせします。</p></div></li>
-      <li><span class="g-num">3</span><div><b>メルカリ相場を見て仕入れる</b><p>結果の「メルカリ相場を見る」で売れた値段を確かめてから仕入れます。気になる商品には「☆ 気になる」で印をつけられます。</p></div></li>
+      <li><span class="g-num">1</span><div><b>モデルを登録する</b><p>売れると分かっているモデルの「ブランド・モデル名・相場（メルカリで売れる値段）・写真」を入れて登録します。「検索ワード」や「型番」も入れると、その言葉で直接探すので見つかりやすくなります。講師が用意したモデルが最初から入っていることもあります。</p></div></li>
+      <li><span class="g-num">2</span><div><b>「探す」にしてリサーチ開始</b><p>調べたいモデルのスイッチを「探す」にして、下の「リサーチ開始」を押します。ヤフオク・ラクマなどで同じモデルの出品を探します（1モデル数分ほど）。終わったら Mac の通知と音でお知らせします。</p></div></li>
+      <li><span class="g-num">3</span><div><b>写真を見比べて仕入れる</b><p>結果は「A 型番一致 → B モデル名一致 → C 写真だけ似ている」の順に並びます。左の登録した写真と右の出品の写真を見比べてください。「仕入れ上限」（メルカリで売れた値段の60%・送料込み）より安ければ仕入れ候補です。違う商品は「✕ 違う」を押すと次から出ません。迷ったら講師に相談しましょう。</p></div></li>
     </ol>
     <label class="guide-hide"><input type="checkbox" id="guideHide"> 今後は表示しない</label>
     <button type="button" class="primary-btn guide-close" id="guideClose" onclick="closeGuide()">はじめる</button>
@@ -732,7 +251,6 @@
 
 <footer class="app-footer">ローカル専用（このMacの中だけで動いています）</footer>
 <script src="/ui/research.js"></script>
-<script src="/ui/my_list.js"></script>
 <script src="/ui/model_reg.js"></script>
 </body>
 </html>

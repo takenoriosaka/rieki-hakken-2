@@ -1,5 +1,5 @@
 // モデル登録（写真と相場を登録して、写真が同じ出品だけ探す）。保存はサーバー側の model_registry.json / model_photos/（/api/models*）
-// research.js・my_list.js の後に読み込む（OPTIONS・state・cond・$・esc・num・yen・collectConditions・postResearch などを使う）
+// research.js の後に読み込む（OPTIONS・state・cond・$・esc・num・yen・collectConditions・postResearch などを使う）
 
 let MR = null;                 // /api/models の内容
 const mr = {
@@ -12,15 +12,12 @@ const mr = {
 function isModelView() { return !!$('modelView') && !$('modelView').hidden; }
 async function showModels() {
   showView('model');
-  if (!MR) await mrLoad(false);
+  if (!MR) await mrLoad();
   mrRender();
-  // 共有につないでいれば、開くたびに最新を取り込む（サーバー側で30秒に1回まで）
-  if (MR && MR.share && MR.share.connected) { await mrLoad(true); mrRender(); }
 }
-async function mrLoad(sync) {
+async function mrLoad() {
   try {
-    MR = await (await fetch('/api/models' + (sync ? '?sync=1' : ''))).json();
-    mr.shareWarn = MR.share_warn || '';
+    MR = await (await fetch('/api/models')).json();
   } catch (e) { MR = null; }
 }
 // 仕入れ上限の割合（%）。この Mac のブラウザに覚えておく（読めなければ 60%）。
@@ -51,7 +48,6 @@ async function mrApi(method, url, body, isForm) {
     else if (body) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(body); }
     const data = await (await fetch(url, opt)).json();
     if (data.models) MR = data.models;
-    if (data.models && !url.endsWith('/share')) { mr.shareWarn = data.warn || ''; mrRenderShare(); }
     return data;
   } catch (e) {
     return { ok: false, error: 'サーバーに接続できません（start.command で起動しているか確認してください）' };
@@ -188,13 +184,12 @@ function mrRender() {
     return;
   }
   $('mrUnavailable').hidden = !!MR.available;
-  mrRenderShare();
   const es = mrEntries();
   const brands = [...new Set([...es.map(e => e.brand), ...(((OPTIONS && OPTIONS.free) || {}).brands || []).map(b => (b && b.name) || b)])].filter(b => typeof b === 'string');
   $('mrBrandList').innerHTML = brands.slice(0, 500).map(b => `<option value="${esc(b)}"></option>`).join('');
   $('mrCount').innerHTML = `登録 <b>${es.length}</b>件（探す <b>${es.filter(e => e.enabled).length}</b>件）`;
   $('mrList').innerHTML = es.length ? es.map(mrRowHtml).join('')
-    : '<div class="mr-empty">まだ登録がありません。上の欄から、写真と相場を入れて登録してください。</div>';
+    : '<div class="mr-empty">まだ登録がありません。上の欄に、ブランド・モデル名・相場・写真を入れて登録してください。</div>';
   mrRenderResearch();
 }
 
@@ -255,6 +250,8 @@ function mrRenderResearch() {
   $('mrTarget').innerHTML = `<option value="">「探す」にしたモデルすべて（${es.filter(e => e.enabled).length}件）</option>` +
     es.map(e => `<option value="id:${esc(e.id)}" ${mr.target === 'id:' + e.id ? 'selected' : ''}>${esc(e.brand)} ${esc(e.name)} だけ</option>`).join('');
   $('mrMinProfit').value = cond.min_profit;
+  // 最低利益額は、検索ワード・型番の無いモデル（写真だけで探す）を調べるときだけ使うので、そのときだけ出す
+  $('mrMinProfitCard').hidden = !mrTargetEntries().some(e => !mrUsesWords(e));
   $('mrBuyRatio').value = mrBuyRatio();
   $('mrPerSourceSeg').innerHTML = PER_SOURCE_PRESETS.map(([n, label]) =>
     `<button type="button" class="${Number(cond.per_source) === n ? 'on' : ''}" data-mr-per="${n}"><b>${esc(label)}</b><span>${n}件</span></button>`).join('');
@@ -274,8 +271,8 @@ function mrRenderFinal() {
   const groups = new Set(ts.map(e => mrUsesWords(e) ? `#${e.id}` : `${e.brand}|${e.query}`)).size;
   const err = mrError();
   const byWords = ts.some(mrUsesWords);
-  $('mrFinalLine').textContent = err || `モデル ${ts.length}件（検索 ${groups}組）× 仕入れ先 ${state.sources.size}か所。利益 ${num(cond.min_profit)}円以上で、` +
-    (byWords ? '検索ワード・型番で探し、A 型番一致 → B モデル名一致 → C 写真だけ似ている の順に出します。' : '写真が同じ出品だけを出します。');
+  $('mrFinalLine').textContent = err || `モデル ${ts.length}件 × 仕入れ先 ${state.sources.size}か所を調べます（目安 ${groups * 2}〜${groups * 4}分）。` +
+    (byWords ? '結果は A 型番一致 → B モデル名一致 → C 写真だけ似ている の順に出します。' : '写真が同じ出品だけを出します。');
   $('mrStartBtn').disabled = isRunning() || !!err;
   $('mrStartBtn').textContent = isRunning() ? '⏳ リサーチ実行中です' : '🔍 リサーチ開始';
 }
@@ -295,7 +292,8 @@ async function mrStartResearch() {
 }
 function modelCondSummary(c) {
   const parts = [`登録モデル：${c.model_label || '「探す」のモデル'}`];
-  if (c.min_profit !== undefined && c.min_profit !== '') parts.push(`利益${num(c.min_profit)}円以上`);
+  if (c.buy_ratio) parts.push(`仕入れ上限 売れ値の${num(c.buy_ratio)}%`);
+  if (c.per_source) parts.push(`取得 ${num(c.per_source)}件`);
   return parts.join(' / ');
 }
 function mrScrollResearch() { $('mrResearch').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
@@ -358,7 +356,7 @@ $('modelView').addEventListener('click', async e => {
 $('modelView').addEventListener('change', async e => {
   const t = e.target, ds = t.dataset || {};
   if (t.id === 'mrFiles') { mrAddFiles([...t.files]); t.value = ''; return; }
-  if (t.id === 'mrTarget') { mr.target = t.value; mrRenderFinal(); return; }
+  if (t.id === 'mrTarget') { mr.target = t.value; mrRenderResearch(); return; }
   if (t.id === 'mrBuyRatio') { const v = Math.min(100, Math.max(10, Number(t.value) || 60)); t.value = v; mrSetBuyRatio(v); mrRenderFinal(); return; }
   if (t.id === 'mrMinProfit') { cond.min_profit = Math.max(0, Number(t.value) || 0); saveState(); mrRenderFinal(); return; }
   if (ds.mrToggle) { await mrApi('PUT', `/api/models/${encodeURIComponent(ds.mrToggle)}`, { enabled: t.checked }); mrRender(); return; }
@@ -384,72 +382,3 @@ document.addEventListener('paste', e => {
   const imgs = [...e.clipboardData.items].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
   if (imgs.length) { e.preventDefault(); mrAddFiles(imgs); }
 });
-
-
-// ── みんなで共有（登録モデルをネット上の置き場所と合わせる。model_share.py）────────
-function mrShareTime(iso) {
-  const d = new Date(iso);
-  if (!iso || isNaN(d)) return '';
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-function mrRenderShare() {
-  const sh = MR && MR.share;
-  if (!sh) return;
-  const on = !!sh.connected;
-  if (mr.shareOpen === undefined) mr.shareOpen = false;
-  $('mrShareState').textContent = on
-    ? `共有中${sh.last_sync ? '（最後に合わせた時刻 ' + mrShareTime(sh.last_sync) + '）' : ''}${sh.pending ? '・まだ送れていない変更 ' + sh.pending + '件' : ''}`
-    : '共有していません（この Mac だけ）';
-  $('mrShareState').classList.toggle('on', on);
-  $('mrShareSync').hidden = !on;
-  $('mrShareToggle').textContent = mr.shareOpen ? '閉じる' : (on ? '設定' : '共有につなぐ');
-  $('mrShareBody').hidden = !mr.shareOpen;
-  $('mrShareForm').hidden = on;
-  $('mrShareOn').hidden = !on;
-  $('mrShareHelp').textContent = on
-    ? `置き場所：${sh.url}　ここで登録・編集・削除すると、同じ共有につないでいる全員の一覧に反映されます。「探す／探さない」は人ごとです。`
-    : '共有のURLと合言葉を入れると、同じ共有につないでいる人と登録モデル（写真と相場）を一緒に使えます。この Mac に今ある登録は共有に足されます。';
-  const warn = mr.shareWarn || sh.last_error || '';
-  if (warn) mrShareMsg(warn, false);
-  else if ($('mrShareMsg').classList.contains('warn')) mrShareMsg('', true);
-}
-function mrShareMsg(text, ok) { const el = $('mrShareMsg'); el.textContent = text; el.classList.toggle('warn', !ok); }
-function mrShareStat(s) {
-  const parts = [];
-  if (s.added) parts.push(`${s.added}件を取り込み`);
-  if (s.updated) parts.push(`${s.updated}件を更新`);
-  if (s.removed) parts.push(`${s.removed}件を削除`);
-  if (s.sent) parts.push(`${s.sent}件を送信`);
-  return parts.length ? parts.join('・') + 'しました' : '変更はありませんでした（最新です）';
-}
-async function mrShareDo(body, busy) {
-  const btns = ['mrShareSync', 'mrShareConnect'].map($);
-  btns.forEach(b => { b.disabled = true; });
-  mr.shareWarn = '';
-  mrShareMsg(busy, true);
-  const d = await mrApi('POST', '/api/models/share', body);
-  btns.forEach(b => { b.disabled = false; });
-  mrRender();
-  if (!d.ok) { mrShareMsg(d.error || '共有の処理に失敗しました', false); return false; }
-  mrShareMsg(body.action === 'disconnect' ? '共有をやめました（この Mac の登録は残っています）' : mrShareStat(d.stat || {}), true);
-  return true;
-}
-$('mrShareToggle').addEventListener('click', () => { mr.shareOpen = !mr.shareOpen; mrRenderShare(); });
-$('mrShareSync').addEventListener('click', () => mrShareDo({ action: 'sync' }, '共有と合わせています…'));
-$('mrShareConnect').addEventListener('click', async () => {
-  const url = $('mrShareUrl').value.trim();
-  if (!url) { mrShareMsg('共有のURLを入れてください', false); $('mrShareUrl').focus(); return; }
-  if (await mrShareDo({ action: 'connect', url, key: $('mrShareKey').value.trim() }, 'つないでいます…（写真が多いと少しかかります）')) {
-    $('mrShareKey').value = '';
-    mr.shareOpen = false;
-    mrRenderShare();
-  }
-});
-$('mrShareCopy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(MR.share.url); mrShareMsg('共有のURLをコピーしました（合言葉は別に伝えてください）', true); }
-  catch (e) { mrShareMsg(MR.share.url, true); }
-});
-$('mrShareOff').addEventListener('click', () => { $('mrShareOffAsk').hidden = false; });
-$('mrShareOffNo').addEventListener('click', () => { $('mrShareOffAsk').hidden = true; });
-$('mrShareOffYes').addEventListener('click', async () => { $('mrShareOffAsk').hidden = true; await mrShareDo({ action: 'disconnect' }, '共有をやめています…'); });
