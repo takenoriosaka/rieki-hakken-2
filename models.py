@@ -66,5 +66,6 @@ class Deal:
             "rakuma":         "ラクマ",
             "yahoo_flea":     "Yahoo!フリマ",
             "yahoo_shopping": "Yahoo!ショッピング",
+            "rakuten":        "楽天市場",
         }
         return labels.get(self.item.source, self.item.source)

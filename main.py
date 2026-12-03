@@ -30,7 +30,7 @@ import photo_reader
 from models import Deal
 from scrapers import yahoo_auctions
 from scrapers import mercari as mercari_scraper
-from scrapers import vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping
+from scrapers import vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping, rakuten
 
 CONFIG_PATH = "config.json"
 
@@ -61,6 +61,7 @@ IMAGE_FETCHERS = {
     "rakuma":         (rakuma.get_image_urls, 1),
     "yahoo_flea":     (yahoo_flea_market.get_image_urls, 1),
     "yahoo_shopping": (yahoo_shopping.get_image_urls, 1),
+    "rakuten":        (rakuten.get_image_urls, 0),   # 検索結果で控えた写真（商品ページは読まない）
 }
 
 # スキャン統計（説明文。相場取得の統計は analyzer.stats、写真読み取りの統計は photo_reader.stats）
@@ -75,6 +76,7 @@ SOURCE_LABELS = {
     "rakuma":         "ラクマ",
     "yahoo_flea":     "Yahoo!フリマ",
     "yahoo_shopping": "Yahoo!ショッピング",
+    "rakuten":        "楽天市場",
 }
 
 # ブランド名も英字にした検索語（config.json の en_brand_name。例: 「CANADA GOOSE JASPER」。app.build_plan が
@@ -190,7 +192,7 @@ def scan(
     analyzer.set_photo_check(photo_reader.condition_enabled() or local_inspector.enabled())
     # 前回スキャンで控えた商品写真のURLを捨てる（ローカル画面を起動したまま何度スキャンしても溜まらないように）
     for mod in (yahoo_auctions, mercari_scraper, vector_park, trefac_fashion, rakuma, yahoo_flea_market,
-                yahoo_shopping):
+                yahoo_shopping, rakuten):
         mod._image_urls.clear()
     yahoo_shopping._descriptions.clear()
 
@@ -301,6 +303,12 @@ def source_fetchers(page, settings: dict, max_buy: int, min_buy: int, per_source
             count=per_source,
             exclude_words=exclude_words,
             condition=settings.get("yahoo_shopping_condition", "used"),
+        )),
+        # 楽天市場（2026-12-03）: 公開の検索結果ページ。新品・中古どちらも。送料は検索結果の送料無料/送料（分からなければ仮 ¥1,000）
+        ("rakuten", lambda q: rakuten.get_cheap_listings(
+            q, max_price=max_buy, min_price=min_buy,
+            count=per_source,
+            exclude_words=exclude_words,
         )),
     ]
 

@@ -77,6 +77,13 @@
   （説明文を読んだついでに控え、DB の `model_ship_cache` に14日保存。無ければ本体が上限の1.2倍以下の出品だけ商品ページを読む）。
   分からない・着払い・ベクトルパーク = ¥1,000（仮）。カードに「送料 ¥850（出品ページより）」/「送料 ¥1,000（仮）」。既定の割合は60%。上限超えの定額は消さずに `over_cap`（結果の下の折りたたみ「上限を超えている」）。
   オークションは今の値段で落とさず「入札上限 = 上限 − 送料」と終了時刻を出す。このモードは利益額の条件と写真の傷・汚れ確認で落とさない。
+  **2026-12-03（ブランチ feature/kind-rakuten）**: このモードの判定は **仕入れ上限だけ**。上限内なら計算上の利益がマイナスでも消さない
+  （app.py の keep_free が利益率 ≥ 0 で落としていた。`model_match.is_words_deal` は素通し。analyzer.calculate_deal の「相場の20%未満は除く」も `sanity=False` で使わない）。
+  オークションも 今の値段＋送料 が上限を超えていれば `over_cap`（=今の値段が入札上限を超えている。`is_over_cap`）。
+  A/B/C の件数（ログの最後の行・画面の見出し・絞り込みのチップ・上のタイル「仕入れ上限内」）は、同じ出品・他の仕入れ先の同じ商品をまとめた最終結果の上限内だけで数える（`tier_counts`）。
+  写真だけのモデル（検索ワード・型番なし）は従来どおり最低利益額で判定。テストは `tests/test_words_cap_rules.py`。
+  **ZOZOUSEDで見る**（結果カード・モデル一覧の行）: zozo.jp は自動取得を拒む（403/Akamai）ので取得はせず、`https://zozo.jp/zozoused/search/?p_keyv=<代表の検索ワード（Shift_JIS）>`
+  を新しいタブで開くだけ（`model_match.zozoused_url`・`main_word`＝検索ワードの1つ目、無ければ ブランド＋モデル名）。URL の形式はツールから確かめられていない（開いて結果が出なければ見直す）。
   結果画面: 「一致の強さ」順（既定）で A/B/C の見出し＋件数、カードは登録写真と出品写真の2枚並び・理由の1行・上限の1行・「✕ 違う」。
   **「違う」**: `model_feedback.json`（git 管理外・人ごと。1件 = model_id/model/url/title/source/date/tier/matched/found_by）。次のリサーチから除く。
   「違う」の2件以上に出る言葉を除外ワード候補として一覧の行に出す（［追加］で足す。自動では足さない）。
@@ -173,6 +180,18 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
 - 中古ランク（検索結果 labels.hasUsed20/40/60/80 ＝ 目立った傷や汚れなし/やや傷や汚れあり/傷や汚れあり/全体的に状態が悪い）が
   タイトルの状態より悪ければ、その言葉をタイトルの末尾に【】で足して condition_checker に効かせる。
 - 写真は `https://item-shopping.c.yimg.jp/i/l/<画像ID>`（長辺600px）。説明文・写真は商品ページを1回読んだら控えて再取得しない。
+
+## 仕入れ先 楽天市場（2026-12-03 追加、ブランチ feature/kind-rakuten）
+- `scrapers/rakuten.py`（仕入れ先キー `rakuten`）。ログインなし・Cookie なし・API キーなしの GET で、公開の検索結果
+  `https://search.rakuten.co.jp/search/mall/<検索語>/?p=<ページ>` の `window.__INITIAL_STATE__`（state.data.ichibaSearch.items、1ページ45件）を読む。
+- robots.txt で並び順（s）・価格（min/max）・件数（nitem）・filter 等は禁止 → ページ番号（p）だけ使う。並びは楽天のおすすめ順なので価格はこちらで絞る。
+  ページ数は 取得件数÷45＋1（最大8ページ）、ページの間は2秒。429・エラーはその検索だけやめる（model_match は 429 なら30秒待ってこの回の楽天をやめる）。
+- 新品・中古どちらも取る。楽天の画面には「中古」の絞り込み（URL の used=1）があるが使っていない。売り切れ（isSoldOut）は除く。
+- 送料: 検索結果の shipping.price（0=送料無料、正の数=その送料）を Item.price に含め shipping/base_price に分ける（Yahoo!ショッピングと同じ形）。
+  無い・送料無料ライン（39ショップ）で 3,980円未満 → 分からない扱いで ¥1,000（仮）。カードは「送料無料（検索結果より）」。説明文は読まない（タイトルだけで判定）。
+- **KIND（shop.kind.co.jp）は 2026-12-03 に試したが入れていない**: 検索結果は Boost Commerce（services.mybcapps.com）の外部 API から画面で描かれ、
+  サイトの HTML には商品が無い。Shopify の /search/suggest.json は「Unsupported buyer locale」（日本語非対応）、/products.json・/collections/*.atom は 429。
+  外部 API を直接呼ぶのは見送った（持ち主の判断待ち）。
 
 ## フリーリサーチモード（2026-11-06 追加）
 - `free_research.py`。ローカル画面のヘッダー「フリーリサーチ」。登録済みのモデル・型番に縛られず、ブランド（自由入力）×

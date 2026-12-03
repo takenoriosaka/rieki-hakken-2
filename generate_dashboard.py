@@ -37,6 +37,7 @@ SOURCE_LABELS = {
     "rakuma":         "ラクマ",
     "yahoo_flea":     "Yahoo!フリマ",
     "yahoo_shopping": "Yahoo!ショッピング",
+    "rakuten":        "楽天市場",
 }
 
 
