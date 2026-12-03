@@ -666,6 +666,7 @@ function cardHtml(d) {
         <a class="btn-sub btn-mercari" href="${esc(mercariSearchUrl)}" title="${esc(mercariTitle)}" target="_blank" rel="noopener noreferrer">メルカリ相場を見る</a>
         <button type="button" class="btn-sub btn-url" title="出品URLをコピー" onclick="copyDealText(this, ${urlAttr})">🔗 URLをコピー</button>
         ${reg && reg.zozo_url ? `<a class="btn-sub btn-zozo" href="${esc(reg.zozo_url)}" target="_blank" rel="noopener noreferrer" title="${esc(`ZOZOUSED（ZOZOTOWNの古着）で『${reg.zozo_word || ''}』を検索（新しいタブ。ツールは ZOZO を取得しません）`)}">ZOZOUSEDで見る</a>` : ''}
+        ${reg && reg.zozo_word ? `<a class="btn-sub btn-kind" href="${esc('https://shop.kind.co.jp/search?q=' + encodeURIComponent(reg.zozo_word))}" target="_blank" rel="noopener noreferrer" title="${esc(`KIND（ブランド古着）で『${reg.zozo_word}』を検索（新しいタブ。ツールは KIND を取得しません）`)}">KINDで見る</a>` : ''}
       </div>
       <a class="card-btn" href="${esc(d.url)}" target="_blank" rel="noopener">商品を見る →</a>
     </div>

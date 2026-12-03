@@ -170,6 +170,7 @@ function mrRowHtml(e) {
         <button type="button" class="ghost-btn ml-small" data-mr-sold="${esc(e.id)}" title="メルカリで売れた同じモデルの写真を並べます。選んだ写真を登録写真に足せます（3〜5枚あると見つけやすい）">🛒 メルカリの売り切れ写真から追加</button>
         <button type="button" class="ghost-btn ml-small" data-mr-only="${esc(e.id)}">これだけ調べる</button>
         ${e.zozo_url ? `<a class="ghost-btn ml-small btn-zozo" href="${esc(e.zozo_url)}" target="_blank" rel="noopener noreferrer" title="${esc(`ZOZOUSED（ZOZOTOWNの古着）で『${e.zozo_word || ''}』を検索します（新しいタブ。ツールは ZOZO を取得しません）`)}">ZOZOUSEDで見る</a>` : ''}
+        ${e.zozo_word ? `<a class="ghost-btn ml-small btn-kind" href="${esc('https://shop.kind.co.jp/search?q=' + encodeURIComponent(e.zozo_word))}" target="_blank" rel="noopener noreferrer" title="${esc(`KIND（ブランド古着）で『${e.zozo_word}』を検索します（新しいタブ。ツールは KIND を取得しません）`)}">KINDで見る</a>` : ''}
         ${del}
       </div>`;
   }

@@ -84,6 +84,7 @@
   写真だけのモデル（検索ワード・型番なし）は従来どおり最低利益額で判定。テストは `tests/test_words_cap_rules.py`。
   **ZOZOUSEDで見る**（結果カード・モデル一覧の行）: zozo.jp は自動取得を拒む（403/Akamai）ので取得はせず、`https://zozo.jp/zozoused/search/?p_keyv=<代表の検索ワード（Shift_JIS）>`
   を新しいタブで開くだけ（`model_match.zozoused_url`・`main_word`＝検索ワードの1つ目、無ければ ブランド＋モデル名）。URL の形式はツールから確かめられていない（開いて結果が出なければ見直す）。
+  **KINDで見る**（同じ2か所、ZOZOUSED の隣）: shop.kind.co.jp も取得できない（429 等）ので取得はせず、`https://shop.kind.co.jp/search?q=<代表の検索ワード（UTF-8）>` を新しいタブで開くだけ（URL は画面の JS で `zozo_word` から作る）。
   結果画面: 「一致の強さ」順（既定）で A/B/C の見出し＋件数、カードは登録写真と出品写真の2枚並び・理由の1行・上限の1行・「✕ 違う」。
   **「違う」**: `model_feedback.json`（git 管理外・人ごと。1件 = model_id/model/url/title/source/date/tier/matched/found_by）。次のリサーチから除く。
   「違う」の2件以上に出る言葉を除外ワード候補として一覧の行に出す（［追加］で足す。自動では足さない）。
