@@ -438,9 +438,31 @@ def _remove_files(entry: dict) -> None:
         _unlink(p["file"])
 
 
+# ZOZOUSED（ZOZOTOWN の古着）の検索ページ。zozo.jp は自動の取得を拒む（403）ので、ツールは取得せず「ZOZOUSEDで見る」ボタンで開くだけ。
+# 形式は一般に使われている https://zozo.jp/zozoused/search/?p_keyv=<言葉>（言葉は Shift_JIS で URL エンコード。ZOZOTOWN の検索と同じ）。
+# 2026-12-03 時点でツールからは確かめられていない（開いて結果が出なければ形式を見直す）
+ZOZOUSED_SEARCH = "https://zozo.jp/zozoused/search/?p_keyv={q}"
+
+
+def main_word(e: dict) -> str:
+    """モデルの代表の検索ワード（検索ワードの1つ目。無ければ ブランド＋モデル名）"""
+    words = [w.strip() for w in (e.get("words") or []) if w and w.strip()]
+    return words[0] if words else f"{e.get('brand', '')} {e.get('name', '')}".strip()
+
+
+def zozoused_url(word: str) -> str:
+    import urllib.parse
+    try:
+        q = urllib.parse.quote(word.encode("cp932"), safe="")
+    except UnicodeEncodeError:
+        q = urllib.parse.quote(word.encode("cp932", errors="ignore"), safe="")
+    return ZOZOUSED_SEARCH.format(q=q)
+
+
 def _public(e: dict) -> dict:
     """画面に返す形（特徴量は返さない）"""
     return {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
+            "zozo_url": zozoused_url(main_word(e)), "zozo_word": main_word(e),
             "price": e["price"], "enabled": bool(e.get("enabled", True)),
             "words": list(e.get("words") or []), "numbers": list(e.get("numbers") or []),
             "exclude": list(e.get("exclude") or []),
@@ -825,7 +847,7 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     import ocr_reader
     import photo_reader
     from scrapers import mercari as mercari_scraper
-    from scrapers import yahoo_auctions, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping
+    from scrapers import yahoo_auctions, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping, rakuten
 
     if not available():
         raise ValueError("この Mac では写真の照合が使えません（macOS と Vision の部品が必要です）")
@@ -842,7 +864,7 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     local_inspector.reset_session(settings)
     analyzer.set_photo_check(photo_reader.condition_enabled() or local_inspector.enabled())
     yahoo_auctions.reset_retry_state()
-    for mod in (yahoo_auctions, mercari_scraper, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping):
+    for mod in (yahoo_auctions, mercari_scraper, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping, rakuten):
         mod._image_urls.clear()
     yahoo_shopping._descriptions.clear()
     database.init_db()
@@ -874,15 +896,21 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
                 except Exception as e:
                     print(f"  [エラー] {g['brand']} {g['query']} を飛ばしました: {e}")
             # 検索ワード・型番で探した結果は、写真の傷・汚れ確認（利益額で落とす）を通さない（足切りは仕入れ上限で済ませている）
-            by_words = [d for d in deals if ((d.free_info or {}).get("registered") or {}).get("tier")]
-            rest = [d for d in deals if not ((d.free_info or {}).get("registered") or {}).get("tier")]
+            by_words = [d for d in deals if is_words_deal(d)]
+            rest = [d for d in deals if not is_words_deal(d)]
             deals = scan_main._check_photo_conditions(rest, settings, page, len(groups),
                                                       progress=progress, should_stop=should_stop, live=live) + by_words
             uniq: dict[str, Deal] = {}
             for d in deals:
                 if d.item.url not in uniq or d.estimated_profit > uniq[d.item.url].estimated_profit:
                     uniq[d.item.url] = d
-            return free_research._merge_cross_listed(list(uniq.values()))
+            final = free_research._merge_cross_listed(list(uniq.values()))
+            # 件数は、同じ出品・他の仕入れ先の同じ商品をまとめたあとの最終結果で数え直す（画面の見出しの件数と同じ）
+            tc = tier_counts(final)
+            if any(tc.values()):
+                stats["tier_A"], stats["tier_B"], stats["tier_C"], stats["over_cap"] = tc["A"], tc["B"], tc["C"], tc["over"]
+                stats["final_counted"] = 1
+            return final
         finally:
             browser.close()
     finally:
@@ -892,8 +920,8 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
               f"写真を照合 {stats['compared']}件（新しく取得 {stats['downloaded']}枚・保存済み {stats['cached']}枚・写真なし {stats['noimg']}件）→ "
               f"一致 {stats['strong']}件・似ている（要確認） {stats['weak']}件")
         if stats.get("tier_A") or stats.get("tier_B") or stats.get("tier_C"):
-            print(f"[検索ワード・型番で探した結果] A 型番一致 {stats.get('tier_A', 0)}件・B モデル名一致 {stats.get('tier_B', 0)}件・"
-                  f"C 写真だけ似ている {stats.get('tier_C', 0)}件（利益の条件に合うもの）")
+            print(f"[検索ワード・型番で探した結果（画面と同じ数）] 上限内: A 型番一致 {stats.get('tier_A', 0)}件・B モデル名一致 {stats.get('tier_B', 0)}件・"
+                  f"C 写真だけ似ている {stats.get('tier_C', 0)}件 / 上限を超えている {stats.get('over_cap', 0)}件")
 
 
 def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, progress, should_stop,
@@ -1005,7 +1033,8 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
             "confidence": "高" if level == "strong" else "中",
             "gender": "", "genre_market": None, "model_market": None, "features": [],
             "registered": {"id": best_e["id"], "name": best_e["name"], "price": best_e["price"],
-                           "similarity": round(best_sim, 3), "level": level, "photo": best_file},
+                           "similarity": round(best_sim, 3), "level": level, "photo": best_file,
+                           "zozo_url": zozoused_url(main_word(best_e)), "zozo_word": main_word(best_e)},
         }
         deals.append(deal)
         if live:
@@ -1156,10 +1185,11 @@ def fill_shipping(items: list, cap: int, page, should_stop=None) -> dict[str, tu
 def _buy_total(it, ship: dict) -> tuple[int, int, str, bool]:
     """(本体＋送料の合計, 送料, 送料の書き方, 出品ページで分かったか)。
     送料込み = 0。着払いで金額が分からない・送料が分からない = 仮に ¥1,000"""
-    if it.shipping is not None:                                   # Yahoo!ショッピングは price に送料を含めている
+    if it.shipping is not None:                                   # Yahoo!ショッピング・楽天市場は price に送料を含めている
         known = not it.postage_estimated
-        note = ("送料無料（出品ページより）" if not it.shipping else
-                f"送料 ¥{it.shipping:,}（{'出品ページより' if known else '仮'}）")
+        where = "検索結果より" if it.source == "rakuten" else "出品ページより"
+        note = (f"送料無料（{where}）" if not it.shipping else
+                f"送料 ¥{it.shipping:,}（{where if known else '仮'}）")
         return it.price, it.shipping, note, known
     fee, payer, known = ship.get(it.url, (None, "", False))
     if known and fee is not None:
@@ -1169,6 +1199,33 @@ def _buy_total(it, ship: dict) -> tuple[int, int, str, bool]:
     if known and payer == "着払い":
         return it.price + _ASSUMED_SHIP, _ASSUMED_SHIP, f"着払い・送料 ¥{_ASSUMED_SHIP:,}（仮）", False
     return it.price + _ASSUMED_SHIP, _ASSUMED_SHIP, f"送料 ¥{_ASSUMED_SHIP:,}（仮）", False
+
+def is_over_cap(total_buy: int, cap: int) -> bool:
+    """本体＋送料が仕入れ上限を超えているか。定額もオークションも同じ（オークションは今の値段が
+    入札上限〔上限 − 送料〕を超えていれば「上限を超えている」。2026-12-03 まではオークションを常に上限内にしていた）"""
+    return total_buy > cap
+
+
+def tier_counts(deals: list) -> dict:
+    """検索ワード・型番の結果の件数 {"A","B","C": 上限内の件数, "over": 上限を超えている件数}（画面の見出しと同じ数え方）"""
+    out = {"A": 0, "B": 0, "C": 0, "over": 0}
+    for d in deals:
+        r = ((d.free_info or {}).get("registered") or {}) if not isinstance(d, dict) else \
+            (((d.get("free_info") or {}).get("registered")) or {})
+        t = r.get("tier")
+        if not t:
+            continue
+        if r.get("over_cap"):
+            out["over"] += 1
+        elif t in out:
+            out[t] += 1
+    return out
+
+
+def is_words_deal(d) -> bool:
+    """検索ワード・型番で探したモデルの結果か（仕入れ上限だけで判定する。利益額で落とさない）"""
+    return bool(((d.free_info or {}).get("registered") or {}).get("tier"))
+
 
 def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, progress, should_stop,
                 scan_main, live=None) -> list[Deal]:
@@ -1180,7 +1237,7 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     import analyzer
     import free_research
     import model_extractor
-    from scrapers import yahoo_flea_market
+    from scrapers import yahoo_flea_market, rakuten
 
     e = g["entries"][0]
     brand = g["brand"]
@@ -1244,7 +1301,11 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                 print("  [Yahoo!フリマ] 混雑しているため（429）、30秒待って この回の Yahoo!フリマの検索をやめます")
                 time.sleep(30)
                 break
-            time.sleep(1)
+            if key == "rakuten" and rakuten.last_status == 429:
+                print("  [楽天市場] 混雑しているため（429）、30秒待って この回の楽天市場の検索をやめます")
+                time.sleep(30)
+                break
+            time.sleep(2 if key == "rakuten" else 1)
     stats["searched"] += len(items)
 
     # 2) タイトル（偽物・箱だけ・「〜風」・除外ワードは除く）
@@ -1338,16 +1399,16 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
         stats[f"cand_{tier}"] += 1
         market = MarketPrice(keyword=label, avg_price=mk["median"], median_price=mk["median"], min_price=mk["median"],
                              max_price=mk["median"], sample_count=mk["n"])
-        # 足切りは仕入れ上限で行う（利益額の条件では落とさない）
+        # 足切りは仕入れ上限だけで行う（利益額・相場の20%未満の確認・写真の傷汚れでは落とさない）
         deal = analyzer.calculate_deal(it, market.keyword, market, commission_rate=commission,
-                                       shipping_cost=ship, min_profit=-10**9)
+                                       shipping_cost=ship, min_profit=-10**9, sanity=False)
         if deal is None:
             continue
         total_buy, buy_ship, ship_note, ship_known = _buy_total(it, ship_map)
         stats["ship_actual" if ship_known else "ship_assumed"] = stats.get("ship_actual" if ship_known else "ship_assumed", 0) + 1
         auction = bool(it.is_auction)
         bid_cap = cap - buy_ship if auction else None
-        over = (not auction) and total_buy > cap
+        over = is_over_cap(total_buy, cap)
         n_over += over
         if not over:
             counts[tier] += 1
@@ -1365,6 +1426,7 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                            "photo": best_file, "tier": tier, "tier_label": TIER_LABELS[tier],
                            "matched": inf["hit"], "matched_in": inf["where"],
                            "found_by": found_by.get(it.url, ""),
+                           "zozo_url": zozoused_url(main_word(e)), "zozo_word": main_word(e),
                            "market": market_info, "cap": cap, "buy_total": total_buy, "buy_shipping": buy_ship,
                            "shipping_note": ship_note, "shipping_known": ship_known, "auction": auction, "bid_cap": bid_cap, "over_cap": over},
         }

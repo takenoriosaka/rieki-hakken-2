@@ -201,15 +201,17 @@ def calculate_deal(
     shipping_cost: int = 700,
     min_profit: int = 3000,
     condition=None,
+    sanity: bool = True,
 ) -> Optional[Deal]:
     """仕入れアイテムとメルカリ相場を比較して利益を計算する。
-    condition: 状態（condition_checker.ConditionResult）。省略時はタイトルから判定する"""
+    condition: 状態（condition_checker.ConditionResult）。省略時はタイトルから判定する
+    sanity: False なら「相場の20%未満は除く」の確認をしない（検索ワード・型番のモデルは仕入れ上限だけで判定するため）"""
     # ── 価格サニティチェック ──────────────────────────────────
     # 仕入れ値が中央値の20%未満 = 相場と乖離しすぎ
     # → レプリカ・別カテゴリー誤混入・激しい破損品の可能性が高い
     # 例: エルメス バッグ中央値¥398,000 → 仕入れ値¥30,000（7.5%）は除外
     SANITY_RATIO = 0.20
-    if item.price < market.median_price * SANITY_RATIO:
+    if sanity and item.price < market.median_price * SANITY_RATIO:
         return None
 
     # 商品状態をタイトルから判定（condition を渡されたら＝写真の判定と組み合わせ済みならそれを使う）

@@ -3,8 +3,8 @@
 
 const STORAGE_KEY = 'rieki-research-conditions-v1';   // 仕入れ先・取得件数などの保存先（前の版と同じキー。前の版の項目は消さずに残す）
 const PHOTO_LOCAL_DEFAULT_VERSION = 2;
-const SOURCE_LABELS = { yahoo_auctions: 'ヤフオク', mercari_cheap: 'メルカリ安値', sekaist: 'セカスト', vector_park: 'ベクトルパーク', trefac: 'トレファク', rakuma: 'ラクマ', yahoo_flea: 'Yahoo!フリマ', yahoo_shopping: 'Yahoo!ショッピング' };
-const SOURCE_ICONS = { yahoo_auctions: '🔨', mercari_cheap: '🛍️', sekaist: '👕', vector_park: '💼', trefac: '♻️', rakuma: '📦', yahoo_flea: '🏪', yahoo_shopping: '🛒' };
+const SOURCE_LABELS = { yahoo_auctions: 'ヤフオク', mercari_cheap: 'メルカリ安値', sekaist: 'セカスト', vector_park: 'ベクトルパーク', trefac: 'トレファク', rakuma: 'ラクマ', yahoo_flea: 'Yahoo!フリマ', yahoo_shopping: 'Yahoo!ショッピング', kind: 'KIND（カインドオル）', rakuten: '楽天市場' };
+const SOURCE_ICONS = { yahoo_auctions: '🔨', mercari_cheap: '🛍️', sekaist: '👕', vector_park: '💼', trefac: '♻️', rakuma: '📦', yahoo_flea: '🏪', yahoo_shopping: '🛒', kind: '🧥', rakuten: '🛍' };
 // 取得件数（仕入れ先1か所あたり）の選択肢。サーバー側の上限も 300件
 const PER_SOURCE_PRESETS = [[50, '少なめ'], [100, '普通'], [150, '多め'], [200, 'もっと'], [250, 'たっぷり'], [300, '最大']];
 
@@ -79,6 +79,7 @@ function saveState() {
     c.per_source = String(cond.per_source);
     c.min_profit = String(cond.min_profit);
     c.sources_v2 = 1;
+    c.sources_v3 = 1;   // KIND・楽天市場を足した版（2026-12-03）
     localStorage.setItem(STORAGE_KEY, JSON.stringify(c));
   } catch (e) { /* 保存できなくても動作には影響なし */ }
 }
@@ -94,6 +95,11 @@ function restoreState() {
   if (saved && Array.isArray(saved.sources)) {
     saved.sources.forEach(v => { if (knownSrc.has(v)) state.sources.add(v); });
     if (!saved.sources_v2 && OPTIONS.sources.filter(s => s.key !== 'yahoo_shopping').every(s => saved.sources.includes(s.key))) state.sources.add('yahoo_shopping');
+    // 2026-12-03 に足した KIND・楽天市場: 前の7か所をすべて選んでいた人は、新しい2か所も選んだ状態で始める
+    const NEW_V3 = ['kind', 'rakuten'];
+    if (!saved.sources_v3 && OPTIONS.sources.filter(s => !NEW_V3.includes(s.key) && s.key !== 'yahoo_shopping').every(s => saved.sources.includes(s.key))) {
+      NEW_V3.forEach(k => { if (knownSrc.has(k)) state.sources.add(k); });
+    }
   }
   if (!state.sources.size) OPTIONS.sources.forEach(s => state.sources.add(s.key));
   const n = (v, def) => (v === '' || v == null || !isFinite(Number(v)) ? def : Math.max(0, Number(v)));
@@ -474,8 +480,10 @@ function renderResults() {
   const all = RESULTS.slice();
   const total = all.reduce((a, r) => a + (Number(r.estimated_profit) || 0), 0);
   const best = all.slice().sort((a, b) => b.estimated_profit - a.estimated_profit)[0];
+  const nOver = all.filter(r => r.free_info && r.free_info.registered && r.free_info.registered.tier && r.free_info.registered.over_cap).length;
+  const hasTierAll = all.some(r => r.free_info && r.free_info.registered && r.free_info.registered.tier);
   $('summaryTiles').innerHTML = `
-    <div class="tile"><div class="tile-label">該当件数</div><div class="tile-value">${all.length}<small>件</small></div></div>
+    <div class="tile"><div class="tile-label">${hasTierAll ? '仕入れ上限内' : '該当件数'}</div><div class="tile-value">${all.length - nOver}<small>件</small></div>${hasTierAll && nOver ? `<div class="tile-sub">ほかに上限を超えている ${nOver}件</div>` : ''}</div>
     <div class="tile"><div class="tile-label">合計見込み利益</div><div class="tile-value profit">${yen(total)}</div></div>
     <a class="tile tile-best ${best ? '' : 'disabled'}" ${best ? `href="${esc(best.url)}" target="_blank" rel="noopener"` : ''}>
       <div class="tile-label">最高利益の商品</div>
@@ -487,10 +495,12 @@ function renderResults() {
   if (filterSource && !srcCounts[filterSource]) filterSource = '';
   if (filterGenre && !genCounts[filterGenre]) filterGenre = '';
   const chip = (attr, val, label, n, cur) => `<button type="button" class="chip ${cur === val ? 'on' : ''}" ${attr}="${esc(val)}">${esc(label)} <span class="chip-n">${n}</span></button>`;
-  const confCounts = all.reduce((m, r) => { const c = r.free_info && r.free_info.confidence; if (c) m[c] = (m[c] || 0) + 1; return m; }, {});
+  const hasTier = all.some(r => r.free_info && r.free_info.registered && r.free_info.registered.tier);
+  // 検索ワード・型番の結果は、A/B/C の数を「上限内」だけで数える（下の見出しの件数と同じ。上限を超えている出品は別に数える）
+  const isOver = r => !!(r.free_info && r.free_info.registered && r.free_info.registered.over_cap);
+  const confCounts = all.reduce((m, r) => { const c = r.free_info && r.free_info.confidence; if (c && !(hasTier && isOver(r))) m[c] = (m[c] || 0) + 1; return m; }, {});
   $('confFilterRow').hidden = !Object.keys(confCounts).length;
   if (filterConf && !confCounts[filterConf]) filterConf = '';
-  const hasTier = all.some(r => r.free_info && r.free_info.registered && r.free_info.registered.tier);
   const confLabel = hasTier ? { 高: 'A 型番一致', 中: 'B モデル名一致', 低: 'C 写真だけ似ている' } : { 高: '写真が一致', 中: '似ている（要確認）', 低: 'その他' };
   $('confFilter').innerHTML = chip('data-fconf', '', 'すべて', all.length, filterConf) +
     ['高', '中', '低'].filter(k => confCounts[k]).map(k => chip('data-fconf', k, confLabel[k], confCounts[k], filterConf)).join('');
@@ -655,6 +665,7 @@ function cardHtml(d) {
         <button type="button" class="btn-sub" title="${esc(`検索語『${mercariText}』をコピー`)}" onclick="copyDealText(this, ${searchTextAttr})">📋 コピー</button>
         <a class="btn-sub btn-mercari" href="${esc(mercariSearchUrl)}" title="${esc(mercariTitle)}" target="_blank" rel="noopener noreferrer">メルカリ相場を見る</a>
         <button type="button" class="btn-sub btn-url" title="出品URLをコピー" onclick="copyDealText(this, ${urlAttr})">🔗 URLをコピー</button>
+        ${reg && reg.zozo_url ? `<a class="btn-sub btn-zozo" href="${esc(reg.zozo_url)}" target="_blank" rel="noopener noreferrer" title="${esc(`ZOZOUSED（ZOZOTOWNの古着）で『${reg.zozo_word || ''}』を検索（新しいタブ。ツールは ZOZO を取得しません）`)}">ZOZOUSEDで見る</a>` : ''}
       </div>
       <a class="card-btn" href="${esc(d.url)}" target="_blank" rel="noopener">商品を見る →</a>
     </div>

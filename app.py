@@ -766,6 +766,10 @@ def _run_job(req: dict):
             database.init_db()
 
             def keep_free(d) -> bool:
+                # 検索ワード・型番で探したモデルは仕入れ上限だけで判定する（利益率・利益額がマイナスでも消さない。
+                # 上限内か「上限を超えている」かは model_match が over_cap で分けている）
+                if model_match.is_words_deal(d):
+                    return True
                 return d.roi_percent >= min_roi
 
             def live_free(current: list) -> list[dict]:
