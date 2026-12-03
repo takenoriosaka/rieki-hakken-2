@@ -27,6 +27,13 @@
   - **暗号化方式（B案など）に戻すとき**: `./venv/bin/python export_brands.py --enc` → `git rm brands.json` → `git add brands.enc` → commit → push（各スクリプトは brands.json が無ければ自動でパスワード方式に戻る。使い方案内①の文言も戻す）。
     ただし一度 public に平文を置いた履歴は消えない。
 
+## 画面はモデル登録だけ（2026-12-03、ブランチ simplify/model-only）
+- 画面は「モデル登録 → 調査中 → 結果」の3つだけ。フリーリサーチ・マイブランド・型番で探す・入口3択・☆気になる/見た・結果の履歴・みんなで共有の欄は画面から外した
+  （local_ui/my_list.js は削除。サーバー側の free_research.py・my_list.py・/api/mylist*・/api/history・/api/marks・model_share.py などは残置＝モデルのリサーチや仲間の取り込みが使う部品もあるため）。
+- research.js は共通部分（仕入れ先・取得件数の保存、進み具合、結果、「✕ 違う」、使い方案内）だけ。使い方案内の「表示しない」は `rieki-guide-hide-v2`。
+- 写真のタグ読み取り・傷汚れ確認（無料）は画面に出さず、前の版で保存した選択（無ければ既定）を送る。有料の写真AI確認は常にオフ。
+- 前の版の画面に戻すときは main ブランチ（`git checkout main` → 8766 を再起動）。
+
 ## モデル登録（写真と相場を登録して探す。2026-11-26 追加）
 - `.rieki_no_update`（git 管理外）があるあいだ start.command は自動更新をしない（本人の Mac に置いている。配布版を直接直して push する側のため）。
 - **登録モデルの配布（2026-12-01）**: 本人がモデルを足したら `./venv/bin/python export_models.py`（shared_models/models.json＋photos/〔長辺800px〕を作り直す。

@@ -619,12 +619,12 @@ function cardHtml(d) {
   const mercariTitle = `メルカリで『${mercariText}』を売り切れ・新しい順で検索`;
   const reg = d.free_info && d.free_info.registered ? d.free_info.registered : null;
   const outImg = d.image_url ? `<img class="cmp-img" src="${esc(d.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="cmp-img noimg">🏷️</div>';
-  const media = `<div class="cmp-pair">
+  const media = !reg ? `<a class="card-media" href="${esc(d.url)}" target="_blank" rel="noopener">${outImg}<span class="media-src">${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}</span></a>` : `<div class="cmp-pair">
       <figure class="cmp-fig">${reg && reg.photo ? `<img class="cmp-img" src="/api/models/photo/${encodeURIComponent(reg.photo)}" alt="登録した写真" loading="lazy">` : '<div class="cmp-img noimg">📷</div>'}<figcaption>登録した写真</figcaption></figure>
       <a class="cmp-fig" href="${esc(d.url)}" target="_blank" rel="noopener">${outImg}<figcaption>${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}の出品</figcaption></a>
     </div>`;
   return `
-  <article class="card card-cmp">
+  <article class="card${reg ? ' card-cmp' : ''}">
     ${media}
     <div class="card-body">
       ${reg ? `<button type="button" class="mark-btn reject-btn" data-reject="${esc(d.url)}" title="このモデルではない。押すとこの画面から消え、次のリサーチからも出しません">✕ 違う</button>` : ''}
@@ -727,6 +727,8 @@ async function init() {
   let s = null;
   try { s = await (await fetch('/api/status?results=1')).json(); } catch (e) { s = null; }
   if (!s) return;
+  // 前の版の探し方（フリーリサーチ・マイブランドなど）の前回結果は、この画面では出さない
+  if (s.state !== 'running' && !(s.conditions && s.conditions.mode === 'model')) return;
   LAST = s;
   if (s.state === 'running') {
     RESULTS = s.results || [];
