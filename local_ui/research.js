@@ -608,6 +608,17 @@ function shippingNote(d) {
   return `<div class="pf-note">本体${yen(d.base_price)}＋送料${yen(d.shipping)}${d.postage_estimated ? '（仮）' : ''}</div>`;
 }
 
+// カードの一番上に出す「ブランド　モデル名」（どの登録モデルの結果か）。
+// 登録データ（MR。model_reg.js が起動時に読む）の表記をそのまま使う。見つからなければ結果に入っている名前で代わりにする
+function cardModelLabel(d) {
+  const reg = d.free_info && d.free_info.registered;
+  const e = reg && reg.id && typeof mrEntries === 'function' ? mrEntries().find(x => x.id === reg.id) : null;
+  const first = v => (Array.isArray(v) ? v : [v]).map(x => String(x || '').trim()).find(Boolean) || '';
+  const brand = first([e && e.brand, d.brand]);
+  const name = first([e && e.name, e && e.query, e && first(e.words), e && first(e.numbers), reg && reg.name, d.category, d.genre]);
+  return [brand, name].filter(Boolean).join('　');
+}
+
 function cardHtml(d) {
   const srcLabel = SOURCE_LABELS[d.source] || d.source;
   const tier = profitTier(d.estimated_profit);
@@ -633,8 +644,10 @@ function cardHtml(d) {
       <figure class="cmp-fig">${reg && reg.photo ? `<img class="cmp-img" src="/api/models/photo/${encodeURIComponent(reg.photo)}" alt="登録した写真" loading="lazy">` : '<div class="cmp-img noimg">📷</div>'}<figcaption>登録した写真</figcaption></figure>
       <a class="cmp-fig" href="${esc(d.url)}" target="_blank" rel="noopener">${outImg}<figcaption>${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}の出品</figcaption></a>
     </div>`;
+  const modelLabel = cardModelLabel(d);
   return `
   <article class="card${reg ? ' card-cmp' : ''}">
+    ${modelLabel ? `<div class="card-model" title="${esc(modelLabel)}">${esc(modelLabel)}</div>` : ''}
     ${media}
     <div class="card-body">
       ${reg ? `<button type="button" class="mark-btn reject-btn" data-reject="${esc(d.url)}" title="このモデルではない。押すとこの画面から消え、次のリサーチからも出しません">✕ 違う</button>` : ''}
