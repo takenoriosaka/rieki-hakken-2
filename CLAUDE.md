@@ -84,10 +84,12 @@
   オークションも 今の値段＋送料 が上限を超えていれば `over_cap`（=今の値段が入札上限を超えている。`is_over_cap`）。
   A/B/C の件数（ログの最後の行・画面の見出し・絞り込みのチップ・上のタイル「仕入れ上限内」）は、同じ出品・他の仕入れ先の同じ商品をまとめた最終結果の上限内だけで数える（`tier_counts`）。
   写真だけのモデル（検索ワード・型番なし）は従来どおり最低利益額で判定。テストは `tests/test_words_cap_rules.py`。
-  **ZOZOUSEDで見る**（結果カード・モデル一覧の行）: zozo.jp は自動取得を拒む（403/Akamai）ので取得はせず、`https://zozo.jp/zozoused/search/?p_keyv=<代表の検索ワード（Shift_JIS）>`
-  を新しいタブで開くだけ（`model_match.zozoused_url`・`main_word`＝検索ワードの1つ目、無ければ ブランド＋モデル名）。URL の形式はツールから確かめられていない（開いて結果が出なければ見直す）。
-  **KINDで見る**（同じ2か所、ZOZOUSED の隣）: shop.kind.co.jp も取得できない（429 等）ので取得はせず、`https://shop.kind.co.jp/search?q=<代表の検索ワード（UTF-8）>` を新しいタブで開くだけ（URL は画面の JS で `zozo_word` から作る）。
+  **ZOZOUSED・KIND はリサーチ対象外（2026-12-04）**: 以前あった「ZOZOUSEDで見る」「KINDで見る」ボタン（結果カード・モデル一覧の行・dashboard_assets）と
+  `model_match.zozoused_url`・`main_word`・free_info の zozo_url/zozo_word は削除した。仕入れ先にも入れていない（入れないこと）。
   結果画面: 「一致の強さ」順（既定）で A/B/C の見出し＋件数、カードは登録写真と出品写真の2枚並び・理由の1行・上限の1行・「✕ 違う」。
+  結果画面に **写真の似ている度（数値）と「📊 相場の根拠」は出さない**（2026-12-04。モデル登録・編集の画面は別）。「※ 別のモデルが混ざることがある似かたです」と「📷 似ている（要確認）」の印、AI の傷判定は出す。
+  カードの一番上の帯は2段（上段=ブランド `.cm-brand`、下段=モデル名・ジャンル `.cm-name`。「…」で切らず折り返す。research.js の cardModelLabel）。
+  画面の JS・CSS は app.py の `/` が index.html の `/ui/*.js|css` に `?v=<ファイルの更新時刻>` を付けて返す（index は no-store）。普通の再読み込みで新しい版になる。
   **「違う」**: `model_feedback.json`（git 管理外・人ごと。1件 = model_id/model/url/title/source/date/tier/matched/found_by）。次のリサーチから除く。
   「違う」の2件以上に出る言葉を除外ワード候補として一覧の行に出す（［追加］で足す。自動では足さない）。
   **「正しい / 違う」から覚える・種類と形で外す（2026-12-04、`model_learn.py`、テスト `tests/test_model_learn.py`）**: 本物の機械学習ではなく「覚えたルールとお手本が増える」方式。モデルごと・この Mac だけ。
@@ -225,7 +227,7 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
   無い・送料無料ライン（39ショップ）で 3,980円未満 → 分からない扱いで ¥1,000（仮）。カードは「送料無料（検索結果より）」。説明文は読まない（タイトルだけで判定）。
 - **KIND（shop.kind.co.jp）は 2026-12-03 に試したが入れていない**: 検索結果は Boost Commerce（services.mybcapps.com）の外部 API から画面で描かれ、
   サイトの HTML には商品が無い。Shopify の /search/suggest.json は「Unsupported buyer locale」（日本語非対応）、/products.json・/collections/*.atom は 429。
-  外部 API を直接呼ぶのは見送った（持ち主の判断待ち）。
+  外部 API を直接呼ぶのは見送った。2026-12-04 にユーザーの判断で KIND・ZOZOUSED はリサーチ対象から外した（ボタンも削除）。
 
 ## フリーリサーチモード（2026-11-06 追加）
 - `free_research.py`。ローカル画面のヘッダー「フリーリサーチ」。登録済みのモデル・型番に縛られず、ブランド（自由入力）×

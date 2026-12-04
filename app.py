@@ -976,9 +976,25 @@ def _load_last():
 # ルーティング
 # ──────────────────────────────────────────────────────────────────────────────
 
+_UI_ASSET_RE = re.compile(r'(/ui/([\w.-]+\.(?:js|css)))(?:\?v=[^"\']*)?')
+
+
 @app.get("/")
 def index():
-    return send_from_directory(UI_DIR, "index.html")
+    """index.html の /ui/*.js・*.css に ?v=<ファイルの更新時刻> を付けて返す（ブラウザに古い版が残らないように）"""
+    with open(os.path.join(UI_DIR, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+
+    def _ver(m):
+        try:
+            v = int(os.path.getmtime(os.path.join(UI_DIR, m.group(2))))
+        except OSError:
+            return m.group(0)
+        return f"{m.group(1)}?v={v}"
+
+    resp = app.response_class(_UI_ASSET_RE.sub(_ver, html), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.get("/ui/<path:name>")

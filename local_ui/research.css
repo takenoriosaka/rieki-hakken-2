@@ -314,7 +314,9 @@ a.tile-best:hover { box-shadow: var(--shadow-hover); }
 @media (min-width: 1240px) { .card-grid { grid-template-columns: repeat(4, 1fr); } }
 .card { background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; transition: box-shadow .15s; }
 .card:hover { box-shadow: var(--shadow-hover); }
-.card-model { padding: 8px 16px; font-size: 14px; font-weight: 700; color: var(--text); background: var(--surface-2); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-model { padding: 8px 16px; color: var(--text); background: var(--surface-2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; line-height: 1.4; }
+.card-model .cm-brand { font-size: 13px; font-weight: 700; color: var(--muted); }
+.card-model .cm-name { font-size: 15px; font-weight: 700; }
 .card-media { position: relative; display: block; aspect-ratio: 4 / 3; background: var(--surface-2); }
 .card-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card-img.noimg { display: grid; place-items: center; font-size: 48px; opacity: .5; }
@@ -336,7 +338,7 @@ a.tile-best:hover { box-shadow: var(--shadow-hover); }
 .badge { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 6px; padding: 3px 8px; background: var(--badge-bg); color: var(--badge-text); }
 .b-src { background: var(--blue-bg); color: var(--blue-text); }
 .b-genre { background: var(--badge-bg); color: var(--badge-text); }
-.b-model { background: var(--purple-bg); color: var(--purple-text); }
+.b-model { background: var(--purple-bg); color: var(--purple-text); max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
 .b-remain { background: var(--badge-bg); color: var(--badge-text); }
 .b-urgent { background: var(--urgent-bg); color: var(--urgent-text); }
 .b-cond { background: var(--amber-bg); color: var(--amber-text); }
@@ -347,7 +349,6 @@ a.tile-best:hover { box-shadow: var(--shadow-hover); }
 .btn-sub:hover { background: var(--surface-2); }
 .btn-url { grid-column: 1 / -1; }
 .btn-mercari { color: var(--accent-text); }
-.btn-zozo, .btn-kind { text-decoration: none; }
 .card-btn { display: block; text-align: center; background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 11px; font-size: 15px; font-weight: 700; }
 .card-btn:hover { background: var(--accent-hover); }
 

@@ -456,31 +456,9 @@ def _remove_files(entry: dict) -> None:
         _unlink(p["file"])
 
 
-# ZOZOUSED（ZOZOTOWN の古着）の検索ページ。zozo.jp は自動の取得を拒む（403）ので、ツールは取得せず「ZOZOUSEDで見る」ボタンで開くだけ。
-# 形式は一般に使われている https://zozo.jp/zozoused/search/?p_keyv=<言葉>（言葉は Shift_JIS で URL エンコード。ZOZOTOWN の検索と同じ）。
-# 2026-12-03 時点でツールからは確かめられていない（開いて結果が出なければ形式を見直す）
-ZOZOUSED_SEARCH = "https://zozo.jp/zozoused/search/?p_keyv={q}"
-
-
-def main_word(e: dict) -> str:
-    """モデルの代表の検索ワード（検索ワードの1つ目。無ければ ブランド＋モデル名）"""
-    words = [w.strip() for w in (e.get("words") or []) if w and w.strip()]
-    return words[0] if words else f"{e.get('brand', '')} {e.get('name', '')}".strip()
-
-
-def zozoused_url(word: str) -> str:
-    import urllib.parse
-    try:
-        q = urllib.parse.quote(word.encode("cp932"), safe="")
-    except UnicodeEncodeError:
-        q = urllib.parse.quote(word.encode("cp932", errors="ignore"), safe="")
-    return ZOZOUSED_SEARCH.format(q=q)
-
-
 def _public(e: dict) -> dict:
     """画面に返す形（特徴量は返さない）"""
     return {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
-            "zozo_url": zozoused_url(main_word(e)), "zozo_word": main_word(e),
             "price": e["price"], "enabled": bool(e.get("enabled", True)),
             "words": list(e.get("words") or []), "numbers": list(e.get("numbers") or []),
             "exclude": list(e.get("exclude") or []),
@@ -1116,8 +1094,7 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
             "confidence": "高" if level == "strong" else "中",
             "gender": "", "genre_market": None, "model_market": None, "features": [],
             "registered": {"id": best_e["id"], "name": best_e["name"], "price": best_e["price"],
-                           "similarity": round(best_sim, 3), "level": level, "photo": best_file,
-                           "zozo_url": zozoused_url(main_word(best_e)), "zozo_word": main_word(best_e)},
+                           "similarity": round(best_sim, 3), "level": level, "photo": best_file},
         }
         if sim_wrong >= weak and sim_wrong > best_sim:
             deal.free_info["registered"]["learn"] = {
@@ -1562,7 +1539,6 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                            "photo": best_file, "tier": tier, "tier_label": TIER_LABELS[tier],
                            "matched": inf["hit"], "matched_in": inf["where"],
                            "found_by": found_by.get(it.url, ""),
-                           "zozo_url": zozoused_url(main_word(e)), "zozo_word": main_word(e),
                            "market": market_info, "cap": cap, "buy_total": total_buy, "buy_shipping": buy_ship,
                            "shipping_note": ship_note, "shipping_known": ship_known, "auction": auction, "bid_cap": bid_cap, "over_cap": over,
                            "sim_right": round(sim_right, 3) if sim_right >= 0 else None},

@@ -687,7 +687,7 @@ function shippingNote(d) {
   return `<div class="pf-note">本体${yen(d.base_price)}＋送料${yen(d.shipping)}${d.postage_estimated ? '（仮）' : ''}</div>`;
 }
 
-// カードの一番上に出す「ブランド　モデル名」（どの登録モデルの結果か）。
+// カードの一番上に出す「ブランド」（上段）と「モデル名・ジャンル」（下段）。どの登録モデルの結果か。
 // 登録データ（MR。model_reg.js が起動時に読む）の表記をそのまま使う。見つからなければ結果に入っている名前で代わりにする
 function cardModelLabel(d) {
   const reg = d.free_info && d.free_info.registered;
@@ -695,7 +695,7 @@ function cardModelLabel(d) {
   const first = v => (Array.isArray(v) ? v : [v]).map(x => String(x || '').trim()).find(Boolean) || '';
   const brand = first([e && e.brand, d.brand]);
   const name = first([e && e.name, e && e.query, e && first(e.words), e && first(e.numbers), reg && reg.name, d.category, d.genre]);
-  return [brand, name].filter(Boolean).join('　');
+  return { brand, name: name === brand ? '' : name };
 }
 
 function cardHtml(d) {
@@ -726,7 +726,7 @@ function cardHtml(d) {
   const modelLabel = cardModelLabel(d);
   return `
   <article class="card${reg ? ' card-cmp' : ''}">
-    ${modelLabel ? `<div class="card-model" title="${esc(modelLabel)}">${esc(modelLabel)}</div>` : ''}
+    ${modelLabel.brand || modelLabel.name ? `<div class="card-model">${modelLabel.brand ? `<div class="cm-brand">${esc(modelLabel.brand)}</div>` : ''}${modelLabel.name ? `<div class="cm-name">${esc(modelLabel.name)}</div>` : ''}</div>` : ''}
     ${media}
     <div class="card-body">
       ${reg ? judgeHtml(d, reg) : ''}
@@ -758,8 +758,6 @@ function cardHtml(d) {
         <button type="button" class="btn-sub" title="${esc(`検索語『${mercariText}』をコピー`)}" onclick="copyDealText(this, ${searchTextAttr})">📋 コピー</button>
         <a class="btn-sub btn-mercari" href="${esc(mercariSearchUrl)}" title="${esc(mercariTitle)}" target="_blank" rel="noopener noreferrer">メルカリ相場を見る</a>
         <button type="button" class="btn-sub btn-url" title="出品URLをコピー" onclick="copyDealText(this, ${urlAttr})">🔗 URLをコピー</button>
-        ${reg && reg.zozo_url ? `<a class="btn-sub btn-zozo" href="${esc(reg.zozo_url)}" target="_blank" rel="noopener noreferrer" title="${esc(`ZOZOUSED（ZOZOTOWNの古着）で『${reg.zozo_word || ''}』を検索（新しいタブ。ツールは ZOZO を取得しません）`)}">ZOZOUSEDで見る</a>` : ''}
-        ${reg && reg.zozo_word ? `<a class="btn-sub btn-kind" href="${esc('https://shop.kind.co.jp/search?q=' + encodeURIComponent(reg.zozo_word))}" target="_blank" rel="noopener noreferrer" title="${esc(`KIND（ブランド古着）で『${reg.zozo_word}』を検索（新しいタブ。ツールは KIND を取得しません）`)}">KINDで見る</a>` : ''}
       </div>
       <a class="card-btn" href="${esc(d.url)}" target="_blank" rel="noopener">商品を見る →</a>
     </div>
