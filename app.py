@@ -853,7 +853,7 @@ def _notify(title: str, message: str, error: bool = False) -> None:
         return '"' + str(t).replace("\\", "\\\\").replace('"', '\\"') + '"'
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     try:
-        script = f'display notification {q(message)} with title {q("利益発見ツール2")} subtitle {q(title)}'
+        script = f'display notification {q(message)} with title {q("仕入れモデルリサーチ")} subtitle {q(title)}'
         subprocess.Popen(["osascript", "-e", script], **quiet)
     except Exception as e:
         print(f"[app] 通知エラー: {e}")
@@ -1424,7 +1424,7 @@ if __name__ == "__main__":
     except Exception as ex:
         print(f"[注意] 登録モデルの取り込みを確認できませんでした（{type(ex).__name__}）。")
     url = f"http://{HOST}:{PORT}"
-    print(f"利益発見ツール2 のリサーチ画面: {url}  （終了するにはこのウィンドウで Ctrl+C）")
+    print(f"仕入れモデルリサーチ のリサーチ画面: {url}  （終了するにはこのウィンドウで Ctrl+C）")
     if os.environ.get("RIEKI_NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     app.run(host=HOST, port=PORT, debug=False, threaded=True, use_reloader=False)

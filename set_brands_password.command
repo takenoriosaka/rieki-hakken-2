@@ -17,7 +17,7 @@
 
 main() {
     cd "$(dirname "$0")" || exit 1
-    local TITLE="利益発見ツール2（ブランド一覧のパスワード）"
+    local TITLE="仕入れモデルリサーチ（ブランド一覧のパスワード）"
     local mode="${1:-}"
     local tries=3
     [ "$mode" = "--startup" ] && tries=1
