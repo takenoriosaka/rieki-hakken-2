@@ -39,6 +39,8 @@
 - **登録モデルの配布（2026-12-01）**: 本人がモデルを足したら `./venv/bin/python export_models.py`（shared_models/models.json＋photos/〔長辺800px〕を作り直す。
   特徴量込み・オン/オフ・「違う」の記録・共有設定は入れない）→ `git add shared_models` → commit → push。
   仲間の Mac（.rieki_friend_mode）は app.py 起動時に `models_sync.run_auto` が新しい ID だけ追加（オフで開始・`shared_imported` に記録し、編集・削除したものは復活させない。特徴量は版や長さが違えばその Mac で計算し直す）。
+  2026-12-04: 取り込み済みの ID でも仲間のモデルに category が無ければ配布側の category を1回だけ補う（`shared_category_filled` に記録。仲間の設定は上書きしない・後で消したら入れ直さない・ほかの項目は変えない）。
+  控え .shared_models.sha256 は「SHA-256 v<SYNC_VERSION>」。取り込み方を変えたら models_sync.SYNC_VERSION を上げる（中身が同じでも次の起動で1回確認し直す）。テスト `tests/test_models_sync.py`。
 - 目的: フリーリサーチ・マイブランドは「ブランド×ジャンル」の全体相場で計算するので、モデルごとの値段の差が出ない。
   売れると分かっているモデルの **写真と相場（手入力）** を登録し、写真が同じ出品だけを、その相場で計算する。
 - `model_match.py`（登録・照合・リサーチ）、画面は `local_ui/model_reg.js`（ヘッダー「モデル登録」・はじめにの「登録したモデルを写真で探す」）、

@@ -1,0 +1,147 @@
+"""
+仲間への登録モデルの配布（models_sync.py）で、取り込み済みのモデルにもカテゴリーを補う動きの確認（ネットにはつながない）。2026-12-04 追加。
+  a) 取り込み済みで仲間のモデルにカテゴリーが無い → 配布側のカテゴリーが入る
+  b) 仲間が自分で設定したカテゴリーは上書きしない
+  c) 仲間が削除したモデルは復活しない
+  d) 2回目（仲間が後でカテゴリーを消した場合も）入れ直さない
+  e) カテゴリー以外の項目（検索ワード・名前・オン/オフ・写真・updated_at）は変わらない
+  f) 前の版の控え（SHA-256 だけ）でも、中身が同じまま1回は確認し直す
+
+  ./venv/bin/python tests/test_models_sync.py      # 成功なら "OK" と出る
+"""
+
+import copy
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BASE)
+
+import model_match as mm  # noqa: E402
+import models_sync as ms  # noqa: E402
+
+IDS = ["aaaaaaaaa1", "aaaaaaaaa2", "aaaaaaaaa3", "aaaaaaaaa4"]
+
+
+def _photo(i):
+    return f"{IDS[i]}_0000000{i}.jpg"
+
+
+def _setup():
+    tmp = tempfile.mkdtemp(prefix="models_sync_test_")
+    shared = os.path.join(tmp, "shared_models")
+    os.makedirs(os.path.join(shared, "photos"))
+    src = {"format": "rieki-models", "v": 1, "entries": []}
+    for i, mid in enumerate(IDS):
+        with open(os.path.join(shared, "photos", _photo(i)), "wb") as f:
+            f.write(b"\xff\xd8dummy")
+        src["entries"].append({"id": mid, "brand": "タトラス", "name": f"モデル{i}", "query": "ダウン", "price": 30000,
+                               "category": {"id": "318"},
+                               "photos": [{"file": _photo(i), "fp": "", "fp_version": ""}]})
+    with open(os.path.join(shared, "models.json"), "w", encoding="utf-8") as f:
+        json.dump(src, f, ensure_ascii=False)
+    ms.SHARED_DIR = shared
+    ms.SHARED_JSON = os.path.join(shared, "models.json")
+    ms.SHARED_PHOTOS = os.path.join(shared, "photos")
+    ms.STAMP_PATH = os.path.join(tmp, ".shared_models.sha256")
+    mm.REG_PATH = os.path.join(tmp, "model_registry.json")
+    mm.PHOTO_DIR = os.path.join(tmp, "model_photos")
+    mm.available = lambda: False          # 特徴量の計算はしない
+    # 仲間の Mac: 0〜2 は前に取り込み済み（カテゴリーなし）、1 は仲間が自分でカテゴリーを設定、3 は仲間が削除
+    def local(i, **kw):
+        e = {"id": IDS[i], "brand": "タトラス", "name": f"仲間が変えた名前{i}", "query": "ダウン", "price": 25000,
+             "words": [f"自分の言葉{i}"], "enabled": i == 0, "photos": [{"file": _photo(i), "fp": "x", "fp_version": "2"}],
+             "created_at": "2026-12-01T10:00:00", "updated_at": "2026-12-02T10:00:00", "origin": "shared_models"}
+        e.update(kw)
+        return e
+    reg = {"version": 1, "entries": [local(0), local(1, category={"id": "334"}), local(2, category={})],
+           "shared_imported": list(IDS)}
+    with open(mm.REG_PATH, "w", encoding="utf-8") as f:
+        json.dump(reg, f, ensure_ascii=False)
+    return tmp, reg
+
+
+def _entries():
+    return {e["id"]: e for e in mm.load()["entries"]}
+
+
+def test_fill_once():
+    tmp, before = _setup()
+    try:
+        r = ms.import_shared()
+        assert r is not None and r["added"] == 0 and r["category_filled"] == 2, r
+        es = _entries()
+        assert es[IDS[0]]["category"] == {"id": "318"}                # a) 無い → 入る
+        assert es[IDS[2]]["category"] == {"id": "318"}                # a) 空 → 入る
+        assert es[IDS[1]]["category"] == {"id": "334"}                # b) 仲間の設定は上書きしない
+        assert IDS[3] not in es                                        # c) 削除済みは復活しない
+        # e) カテゴリー以外は変わらない
+        for old in before["entries"]:
+            new = copy.deepcopy(es[old["id"]])
+            o = copy.deepcopy(old)
+            new.pop("category", None)
+            o.pop("category", None)
+            assert new == o, (new, o)
+        data = mm.load()
+        assert data["shared_imported"] == IDS
+        assert set(data["shared_category_filled"]) == set(IDS[:3])
+        # d) 2回目は何もしない（中身が同じ → None、force でも入れ直さない）
+        assert ms.import_shared() is None
+        reg = mm.load()
+        reg["entries"][0].pop("category")                              # 仲間が後でカテゴリーを消した
+        mm.save(reg)
+        r2 = ms.import_shared(force=True)
+        assert r2["category_filled"] == 0 and r2["added"] == 0, r2
+        assert "category" not in _entries()[IDS[0]]
+        assert IDS[3] not in _entries()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_old_stamp_rechecks():
+    tmp, _ = _setup()
+    try:
+        # 前の版は models.json の SHA-256 だけを控えていた → 中身が同じでも1回は確認し直す
+        with open(ms.SHARED_JSON, "rb") as f:
+            h = hashlib.sha256(f.read()).hexdigest()
+        with open(ms.STAMP_PATH, "w") as f:
+            f.write(h + "\n")
+        r = ms.import_shared()
+        assert r is not None and r["category_filled"] == 2, r
+        assert ms.import_shared() is None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_new_entry_recorded():
+    tmp, _ = _setup()
+    try:
+        reg = mm.load()
+        reg["shared_imported"] = IDS[:3]                               # 3 はまだ取り込んでいない
+        mm.save(reg)
+        r = ms.import_shared()
+        assert r["added"] == 1 and r["category_filled"] == 2, r
+        es = _entries()
+        assert es[IDS[3]]["category"] == {"id": "318"} and es[IDS[3]]["enabled"] is False
+        assert IDS[3] in mm.load()["shared_category_filled"]
+        reg = mm.load()
+        for e in reg["entries"]:
+            if e["id"] == IDS[3]:
+                e.pop("category")                                      # 仲間が消した → 入れ直さない
+        mm.save(reg)
+        assert ms.import_shared(force=True)["category_filled"] == 0
+        assert "category" not in _entries()[IDS[3]]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print("  ok", name)
+    print("OK")

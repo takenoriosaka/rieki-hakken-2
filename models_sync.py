@@ -4,10 +4,14 @@
 ・仲間の Mac（.rieki_friend_mode がある）だけ。app.py の起動時に呼ぶ（更新直後の1回目の起動から効くように start.command ではなく app.py）。
 ・取り込むのは「まだ取り込んだことのない ID のモデルだけ」。取り込んだ ID は model_registry.json の `shared_imported` に記録し、
   記録済み・同じ ID が既にあるものは足さない（仲間が編集・削除・オン/オフしたモデルは上書きも復活もしない）。
+・例外（2026-12-04）: 取り込み済みの ID でも、仲間のモデルにカテゴリー（category）が無く配布側にあるときだけ、カテゴリーを入れる。
+  入れた（または配布で足した・仲間が既に設定していた）ID は `shared_category_filled` に記録し、1回だけにする
+  （仲間が自分で設定したカテゴリーは上書きしない・後で消したものは入れ直さない・削除したモデルは復活させない・ほかの項目は変えない）。
 ・足したモデルは「探さない」（enabled = false）から始まる。写真は model_photos/ にコピーする。
 ・写真の特徴量: 版（fp_version）が違う、またはこの Mac の Vision と長さが違うときは、この Mac で計算し直す。
   計算できなければ配られた特徴量をそのまま使う。
-・shared_models/models.json の SHA-256 を .shared_models.sha256（git 管理外）に控え、変わったときだけ取り込む。
+・shared_models/models.json の SHA-256（＋取り込み方の版 SYNC_VERSION）を .shared_models.sha256（git 管理外）に控え、変わったときだけ取り込む。
+  取り込み方を変えたら SYNC_VERSION を上げる（中身が同じでも次の起動で1回確認し直す）。
 ・どんなときもエラーで止めない（ツールの起動を止めない）。
 
 使い方:
@@ -31,6 +35,8 @@ SHARED_JSON = os.path.join(SHARED_DIR, "models.json")
 SHARED_PHOTOS = os.path.join(SHARED_DIR, "photos")
 STAMP_PATH = os.path.join(BASE_DIR, ".shared_models.sha256")
 FRIEND_MARK = os.path.join(BASE_DIR, ".rieki_friend_mode")
+# 取り込み方の版。上げると models.json が同じでも次の起動で1回確認し直す（2 = 取り込み済みのモデルにもカテゴリーを補う）
+SYNC_VERSION = "2"
 _ID_RE = re.compile(r"[0-9a-f]{10}")
 _FILE_RE = re.compile(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg")
 
@@ -73,6 +79,17 @@ def _clean(se: dict) -> dict | None:
     return e
 
 
+def _has_category(v) -> bool:
+    """仲間のモデルにカテゴリーが設定されているか（空・未設定・知らない ID は「無い」）"""
+    if not isinstance(v, dict) or not str(v.get("id") or "").strip():
+        return False
+    try:
+        import categories
+        return bool(categories.clean(v))
+    except Exception:
+        return True   # 確かめられないときは「ある」とみなして触らない
+
+
 def _fp_len(fp: str) -> int:
     try:
         return len(base64.b64decode(fp)) // 4
@@ -112,7 +129,7 @@ def import_shared(force: bool = False) -> dict | None:
         return None
     with open(SHARED_JSON, "rb") as f:
         blob = f.read()
-    h = hashlib.sha256(blob).hexdigest()
+    h = hashlib.sha256(blob).hexdigest() + " v" + SYNC_VERSION
     try:
         with open(STAMP_PATH, encoding="utf-8") as f:
             old = f.read().strip()
@@ -128,17 +145,33 @@ def import_shared(force: bool = False) -> dict | None:
         data = model_match.load()
         imported = list(data.get("shared_imported") or [])
         seen = set(imported)
-        existing = {e.get("id") for e in data["entries"]}
+        existing = {e.get("id"): e for e in data["entries"] if isinstance(e, dict)}
+        filled = list(data.get("shared_category_filled") or [])
+        filled_set = set(filled)
+        cat_filled = 0
         new = []
         for raw in src.get("entries") or []:
             e = _clean(raw)
-            if e is None or e["id"] in seen:
+            if e is None:
+                continue
+            if e["id"] in seen:
+                # 取り込み済み: カテゴリーが無いときだけ1回補う（削除済み＝一覧に無いものは何もしない）
+                local = existing.get(e["id"])
+                if local is not None and e.get("category") and e["id"] not in filled_set:
+                    if not _has_category(local.get("category")):
+                        local["category"] = dict(e["category"])
+                        cat_filled += 1
+                    filled_set.add(e["id"])
+                    filled.append(e["id"])
                 continue
             seen.add(e["id"])
             imported.append(e["id"])
             if e["id"] in existing:      # 同じ ID が既にある（本人の Mac など）→ 足さない
                 continue
             new.append(e)
+            if e.get("category") and e["id"] not in filled_set:
+                filled_set.add(e["id"])
+                filled.append(e["id"])
         refit = _fix_fingerprints(new, model_match)
         os.makedirs(model_match.PHOTO_DIR, exist_ok=True)
         now = datetime.now().isoformat(timespec="seconds")
@@ -158,10 +191,12 @@ def import_shared(force: bool = False) -> dict | None:
             entry["origin"] = "shared_models"
             data["entries"].append(entry)
         data["shared_imported"] = imported
+        if filled:
+            data["shared_category_filled"] = filled
         model_match.save(data)
     with open(STAMP_PATH, "w", encoding="utf-8") as f:
         f.write(h + "\n")
-    return {"added": len(new), "refit": refit, "total": len(data["entries"])}
+    return {"added": len(new), "refit": refit, "total": len(data["entries"]), "category_filled": cat_filled}
 
 
 def run_auto(force: bool = False) -> None:
@@ -175,10 +210,12 @@ def run_auto(force: bool = False) -> None:
         return
     if r is None:
         return
+    if r.get("category_filled"):
+        print(f"登録モデル {r['category_filled']} 件にカテゴリーを入れました（カテゴリーが未設定だったもの）。")
     if r["added"]:
         print(f"登録モデルを {r['added']} 件追加しました（モデル登録 全{r['total']}件）。")
         print("  追加した分は「探さない」になっています。画面の「モデル登録」で探したいモデルをオンにしてください。")
-    else:
+    elif not r.get("category_filled"):
         print("登録モデルを確認しました（新しいモデルはありませんでした）。")
 
 
