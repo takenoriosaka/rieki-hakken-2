@@ -641,7 +641,7 @@ function renderResults() {
 function excludedHtml(list) {
   if (!list.length) return '';
   return `<details class="over-cap excluded-box"><summary>除外した商品（理由つき） <span class="tier-count">${list.length}件</span>
-      <small>種類・形が違う（ベスト・丈など）や、覚えた除外ワードで外した商品。間違って外れていたら「✓ 正しい」を押すと、次から外しません</small></summary>
+      <small>カテゴリーが違う・種類・形が違う（ベスト・丈など）や、覚えた除外ワードで外した商品。間違って外れていたら「✓ 正しい」を押すと、次から外しません</small></summary>
       <div class="card-grid">${list.map(cardHtml).join('')}</div></details>`;
 }
 

@@ -51,7 +51,8 @@ _SHAPE_TABLE = "model_shape_cache"
 _SHAPE_VERSION = "1"
 
 stats = {"text_excluded": 0, "image_excluded": 0, "learned_excluded": 0, "image_checked": 0, "image_cached": 0,
-         "image_seconds": 0.0, "image_calls": 0, "demoted": 0, "point_demoted": 0, "right_boost": 0, "image_skipped": ""}
+         "image_seconds": 0.0, "image_calls": 0, "demoted": 0, "point_demoted": 0, "right_boost": 0, "image_skipped": "",
+         "category_excluded": 0, "category_same": 0}
 
 
 def reset_stats() -> None:
@@ -500,8 +501,11 @@ def _infer_from_text(e: dict) -> dict:
 
 
 def shape_of(e: dict) -> dict:
-    """使う種類・形 {item, length, boot, sleeve, src: {項目: "user"|"name"|"photo"}}。値 "" = 判定しない"""
+    """使う種類・形 {item, length, boot, sleeve, src: {項目: "user"|"category"|"name"|"photo"}}。値 "" = 判定しない。
+    優先: 編集画面で選んだもの → カテゴリー → モデル名など → 登録写真"""
+    import categories
     user = e.get("shape") or {}
+    cat = categories.shape_from(e)      # カテゴリー（メルカリの小分類）から決まる種類・袖・丈（2026-12-04）
     name = _infer_from_text(e)
     photo = (e.get("shape_photo") or {}).get("shape") or {}
     out, src = {}, {}
@@ -512,6 +516,8 @@ def shape_of(e: dict) -> dict:
             src[k] = "user"
         elif u:
             out[k], src[k] = u, "user"
+        elif cat.get(k):
+            out[k], src[k] = cat[k], "category"
         elif name.get(k):
             out[k], src[k] = name[k], "name"
         elif photo.get(k):
@@ -848,6 +854,8 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
     points = [p["text"] for p in rules["points"]]
     rights = {x["url"] for x in data["items"] if x["model_id"] == e["id"] and x["kind"] == "right"}
     sh = shape_of(e)
+    import categories
+    mcls = categories.of_entry(e)
     for d in deals:
         r = d.free_info["registered"]
         url = d.item.url
@@ -863,7 +871,18 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
                 print(f"    [除外・覚えた言葉] 「{hit}」: {d.item.title[:60]}")
                 continue
         if r.get("tier") == "A":
-            continue      # 型番一致は種類・形では外さない
+            continue      # 型番一致は種類・形・カテゴリーでは外さない（出品者のカテゴリーの付け間違いもあるため）
+        # カテゴリー（仕入れ先のカテゴリーが取れたものだけ）: 種類が違う（strong）→ 外す。
+        # 同じアウターの別の小分類・性別違い（weak）→ 写真だけで見つけたもの（C・写真だけのモデル）だけ外す。モデル名が合う B は残す
+        if mcls and d.item.category:
+            power, why = categories.check(e, d.item.category, mcls, d.item.title)
+            if power == "strong" or (power == "weak" and r.get("tier") in ("C", None)):
+                r["excluded"] = {"reason": why, "by": "category", "text": " > ".join(d.item.category[-3:])}
+                stats["category_excluded"] += 1
+                print(f"    [除外・カテゴリー] {why}: {d.item.title[:60]}")
+                continue
+            if categories.exact_match(mcls, d.item.category):
+                r["category_same"] = True
         reason, tok = text_conflict(d.item.title, desc, sh, allow)
         if reason:
             r["excluded"] = {"reason": reason, "by": "text", "text": tok}
@@ -875,7 +894,12 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
     strong = float(settings.get("model_match_strong", mm.DEFAULTS["model_match_strong"]))
     targets = [d for d in deals if d.item.image_url and not d.free_info["registered"].get("excluded")
                and d.free_info["registered"].get("tier") in ("B", "C", None) and not d.free_info["registered"].get("over_cap")
-               and d.item.url not in rights and (d.free_info["registered"].get("sim_right") or 0) < strong]
+               and d.item.url not in rights and (d.free_info["registered"].get("sim_right") or 0) < strong
+               # カテゴリーがモデルと同じ小分類 → 種類・袖は確かめ済み。丈・ブーツの高さを見ないモデルなら画像は省く（時間の短縮）
+               and not (d.free_info["registered"].get("category_same") and not sh.get("length") and not sh.get("boot"))]
+    n_same = sum(1 for d in deals if d.free_info["registered"].get("category_same"))
+    if n_same:
+        stats["category_same"] += n_same
     if not targets:
         return
     targets.sort(key=lambda d: (d.free_info["registered"].get("tier") or "Z", -(d.free_info["registered"].get("similarity") or 0)))
@@ -904,8 +928,10 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
 
 def summary_line() -> str:
     s = stats
-    parts = [f"文章で除外 {s['text_excluded']}件", f"画像で除外 {s['image_excluded']}件", f"覚えた除外ワードで除外 {s['learned_excluded']}件",
+    parts = [f"カテゴリーで除外 {s['category_excluded']}件", f"文章で除外 {s['text_excluded']}件", f"画像で除外 {s['image_excluded']}件", f"覚えた除外ワードで除外 {s['learned_excluded']}件",
              f"「違う」の写真に似ていて順位を下げた {s['demoted'] + s['point_demoted']}件", f"「正しい」の写真で見つけた・上げた {s['right_boost']}件"]
     img = (f" / 画像の確認 {s['image_checked']}件（AI {s['image_calls']}件・{s['image_seconds']:.0f}秒・保存済み {s['image_cached']}件）"
            if s["image_checked"] else "")
+    if s["category_same"]:
+        img += f" / カテゴリーがモデルと同じ候補 {s['category_same']}件（丈・ブーツの高さを見ないモデルは画像の確認を省略）"
     return "[種類・形と学習] " + "・".join(parts) + img + (f" / {s['image_skipped']}" if s["image_skipped"] else "")

@@ -155,7 +155,10 @@ def _to_item(it: dict, min_price: int, max_price: int, ex_lower: list[str]) -> I
     if imgs:
         _image_urls[url] = imgs
     ship = shipping_of(it)
-    item = Item(title=title, price=price, url=url, source=SOURCE, image_url=imgs[0] if imgs else None)
+    # ジャンル（検索結果は「メンズファッション > コート・ジャケット」程度の粗さ。ダウンジャケットとダウンベストは同じジャンルに入ることが多い）
+    genres = [str((g or {}).get("name") or "") for g in (it.get("genres") or []) if isinstance(g, dict)]
+    genres = [g for g in genres if g] or None
+    item = Item(title=title, price=price, url=url, source=SOURCE, image_url=imgs[0] if imgs else None, category=genres)
     if ship is not None:
         item.base_price = price
         item.shipping = ship

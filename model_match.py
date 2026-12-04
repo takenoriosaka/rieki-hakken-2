@@ -341,6 +341,10 @@ def add_entry(fields: dict, photos: list[bytes]) -> dict:
         "updated_at": _now(),
     }
     _set_lists(entry, fields)
+    import categories
+    cat = categories.clean(fields.get("category")) if fields.get("category") else categories.guess(entry)
+    if cat:
+        entry["category"] = cat      # 名前からはっきり分かるときだけ（性別は両方）。編集画面で直せる
     try:
         for raw in photos:
             _add_photo(entry, raw)
@@ -368,6 +372,13 @@ def update_entry(entry_id: str, fields: dict) -> dict:
             e["price"] = _price(fields["price"])
         if "enabled" in fields:
             e["enabled"] = bool(fields["enabled"])
+        if "category" in fields:
+            import categories
+            c = categories.clean(fields.get("category"))
+            if c:
+                e["category"] = c
+            else:
+                e.pop("category", None)
         if "shape" in fields:
             import model_learn
             sh = model_learn.clean_shape(fields.get("shape"))
@@ -473,7 +484,17 @@ def _public(e: dict) -> dict:
             "price": e["price"], "enabled": bool(e.get("enabled", True)),
             "words": list(e.get("words") or []), "numbers": list(e.get("numbers") or []),
             "exclude": list(e.get("exclude") or []),
+            "category": _category_public(e),
             "photos": [p["file"] for p in e.get("photos", [])]}
+
+
+def _category_public(e: dict) -> dict:
+    """モデルのカテゴリー（メルカリの 性別 > 大分類 > 小分類）。未設定なら {}"""
+    import categories
+    c = categories.of_entry(e)
+    if not c:
+        return {}
+    return {"id": c["id"], "both": c["both"], "text": c["text"], "path": c["path"]}
 
 
 def _shape_public(e: dict) -> dict:
@@ -492,7 +513,19 @@ def view() -> dict:
             "strong": DEFAULTS["model_match_strong"], "weak": DEFAULTS["model_match_weak"],
             "ai_installed": local_inspector.installed(),
             "shape_labels": {k: v for k, v in model_learn.SHAPE_FIELDS.items()},
+            "categories": _category_tree(),
             "entries": [_with_feedback(_public(e), e, fb) for e in data["entries"]]}
+
+
+_CAT_TREE = None
+
+
+def _category_tree() -> dict:
+    global _CAT_TREE
+    if _CAT_TREE is None:
+        import categories
+        _CAT_TREE = categories.ui_tree()
+    return _CAT_TREE
 
 
 def _with_feedback(pub: dict, e: dict, fb: dict) -> dict:
@@ -1130,8 +1163,11 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
     import free_research
     count = int(settings.get("free_sold_sample_count", 120))
     hours = float(settings.get("price_cache_hours", 80))
+    import categories
     queries = list(e.get("words") or []) or [_number_core(n) for n in (e.get("numbers") or [])]
+    mcls = categories.of_entry(e)
     seen, prices = set(), []
+    cat_out = []     # カテゴリーが違うので相場から外した売り切れ（ベスト混入で相場がずれるのを防ぐ。型番一致は外さない）
     for q in queries:
         try:
             got = free_research._sold_items(page, q, count, hours)
@@ -1145,15 +1181,25 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
             t = free_research._norm(title)
             if _BAD_RE.search(t) or (exclude and has_excluded(title, exclude)):
                 continue
-            if not (match_number(title, num_pats) or match_name(title, terms)):
+            by_number = match_number(title, num_pats)
+            if not (by_number or match_name(title, terms)):
                 continue
             seen.add(url)
+            if mcls and not by_number and r.get("cat"):
+                power, why = categories.check(e, r["cat"], mcls, title)
+                if power == "strong":
+                    cat_out.append({"price": int(r["price"]), "title": title, "url": url, "reason": why})
+                    continue
             prices.append(int(r["price"]))
+    if cat_out:
+        print(f"  [相場] カテゴリーが違う売り切れ {len(cat_out)}件を相場から外しました"
+              f"（例: {cat_out[0]['reason']}「{cat_out[0]['title'][:30]}」¥{cat_out[0]['price']:,}）")
     summ = free_research.summarize(prices) if len(prices) >= _MIN_SOLD else None
     if summ:
         return {"median": summ["median"], "n": summ["n"], "q1": summ["q1"], "q3": summ["q3"],
-                "queries": queries, "enough": True, "source": "sold"}
-    return {"median": int(e["price"]), "n": len(prices), "queries": queries, "enough": False, "source": "registered"}
+                "queries": queries, "enough": True, "source": "sold", "cat_out": len(cat_out)}
+    return {"median": int(e["price"]), "n": len(prices), "queries": queries, "enough": False, "source": "registered",
+            "cat_out": len(cat_out)}
 
 
 def _ship_cache_init() -> None:
@@ -1340,13 +1386,15 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     mk = sold_market(page, e, brand, settings, num_pats, terms, exclude)
     cap = int(mk["median"] * ratio)
     pct = int(round(ratio * 100))
+    cat_note = f"・カテゴリー違い {mk['cat_out']}件は除く" if mk.get("cat_out") else ""
     if mk["enough"]:
-        basis = f"メルカリ売れ値の中央値 ¥{mk['median']:,}（売り切れ {mk['n']}件）→ 仕入れ上限 ¥{cap:,}（送料込み・{pct}%）"
+        basis = f"メルカリ売れ値の中央値 ¥{mk['median']:,}（売り切れ {mk['n']}件{cat_note}）→ 仕入れ上限 ¥{cap:,}（送料込み・{pct}%）"
     else:
-        basis = (f"相場データ不足（合う売り切れ {mk['n']}件）のため登録した相場 ¥{mk['median']:,} → 仕入れ上限 ¥{cap:,}"
+        basis = (f"相場データ不足（合う売り切れ {mk['n']}件{cat_note}）のため登録した相場 ¥{mk['median']:,} → 仕入れ上限 ¥{cap:,}"
                  f"（送料込み・{pct}%）")
     print(f"  [仕入れ上限] {basis}")
     market_info = {"median": mk["median"], "n": mk["n"], "enough": mk["enough"], "source": mk["source"],
+                   "cat_out": mk.get("cat_out", 0),
                    "ratio": ratio, "cap": cap, "basis": basis}
     if not isinstance(stats.get("markets"), list):
         stats["markets"] = []

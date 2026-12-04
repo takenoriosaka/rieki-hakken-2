@@ -313,8 +313,8 @@ def _apply_remote(hub: _Hub, local: dict | None, r: dict) -> dict | None:
         elif (local or {}).get(k):
             # 共有の側に無い項目は、この Mac の分を必ず残す（古い版のツールが型番だけ書いた共有で検索ワードが消えた対策。2026-12-01）
             out[k] = list(local[k])
-    for k in ("shape", "shape_photo"):
-        # 種類・形（この Mac で選んだ・推定したもの）は共有しない。共有の内容で上書きしても消さない（2026-12-04）
+    for k in ("shape", "shape_photo", "category"):
+        # 種類・形（この Mac で選んだ・推定したもの）・カテゴリーは共有しない。共有の内容で上書きしても消さない（2026-12-04）
         if (local or {}).get(k):
             out[k] = local[k]
     return out

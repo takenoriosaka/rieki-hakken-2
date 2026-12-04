@@ -258,9 +258,10 @@ def _playwright_sold_prices(
     if price_max:
         url += f"&price_max={price_max}"
 
-    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    _wait_for_items(page)
-
+    cats: dict[str, str] = {}
+    with _capture_categories(page, cats):
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        _wait_for_items(page)
     raw = page.evaluate(_EXTRACT_SOLD_JS)
     # 安全策: 検索結果のサムネイルの「SOLD」表示（売り切れ・取引中の両方に付く）が無い出品＝販売中は相場に入れない。
     # ただし1件も SOLD 表示が見つからないときはメルカリの画面構造が変わったとみなし、従来どおり全件使う（警告のみ）
@@ -299,7 +300,8 @@ def _playwright_sold_prices(
             continue
         if title_filter is not None and not title_filter(raw_title):
             continue
-        prices.append({"price": price, "title": raw_title, "url": r.get("url", "")})
+        prices.append({"price": price, "title": raw_title, "url": r.get("url", ""),
+                       "cat": category_names(cats.get(_item_id(r.get("url", ""))))})
 
     return prices[:count]
 
@@ -319,9 +321,11 @@ def _playwright_cheap_listings(
     items = []
     seen: set[str] = set()
     # 1ページは約96件。足りないときは page_token=v1:1, v1:2 … で次のページを読む（2026-11 ログインなしで確認）
+    cats: dict[str, str] = {}
     for pg in range(_MAX_SEARCH_PAGES):
-        page.goto(url + (f"&page_token=v1%3A{pg}" if pg else ""), wait_until="domcontentloaded", timeout=30000)
-        _wait_for_items(page)
+        with _capture_categories(page, cats):
+            page.goto(url + (f"&page_token=v1%3A{pg}" if pg else ""), wait_until="domcontentloaded", timeout=30000)
+            _wait_for_items(page)
 
         raw = page.evaluate(_EXTRACT_LISTINGS_JS)
 
@@ -347,11 +351,63 @@ def _playwright_cheap_listings(
                 url=item_url,
                 source="mercari_cheap",
                 image_url=r.get("image"),
+                category=category_names(cats.get(_item_id(item_url))),
             ))
         # 必要数に達した・最後のページ（少ない）・新しい出品が無い → 打ち切り
         if len(items) >= count or len(raw) < _MIN_FULL_PAGE or not new:
             break
     return items
+
+
+# 検索結果のカテゴリー（2026-12-04）: 画面が読む検索API（api.mercari.jp/v2/entities:search）の応答に
+# 出品ごとの categoryId がある（ログインなしで確認）。ページを開くあいだ応答を横で読み、{商品ID: categoryId} を控える
+_ITEM_ID_RE = re.compile(r"/item/(m\w+)")
+
+
+def _item_id(url: str) -> str:
+    m = _ITEM_ID_RE.search(url or "")
+    return m.group(1) if m else ""
+
+
+class _capture_categories:
+    def __init__(self, page, out: dict):
+        self.page, self.out = page, out
+
+    def _on(self, resp):
+        try:
+            if "entities:search" not in resp.url:
+                return
+            data = resp.json()
+        except Exception:
+            return
+        for it in (data or {}).get("items") or []:
+            if isinstance(it, dict) and it.get("id") and it.get("categoryId"):
+                self.out[str(it["id"])] = str(it["categoryId"])
+
+    def __enter__(self):
+        try:
+            self.page.on("response", self._on)
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.page.remove_listener("response", self._on)
+        except Exception:
+            pass
+        return False
+
+
+def category_names(cid) -> list | None:
+    """メルカリのカテゴリーID → 名前の並び（categories.py の木）。分からなければ None"""
+    if not cid:
+        return None
+    try:
+        import categories
+        return categories.mercari_path(cid) or None
+    except Exception:
+        return None
 
 
 # メルカリ検索の読むページ数の上限（1ページ約96件 × 4 ≒ 取得件数の上限 300件ぶん）と、

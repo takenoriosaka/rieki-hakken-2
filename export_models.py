@@ -87,6 +87,8 @@ def main() -> int:
         for key in ("words", "numbers", "exclude"):
             if e.get(key):
                 item[key] = [str(x) for x in e[key]]
+        if e.get("category"):
+            item["category"] = dict(e["category"])     # メルカリのカテゴリー（2026-12-04）
         item["photos"] = photos
         entries.append(item)
 

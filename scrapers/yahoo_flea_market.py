@@ -245,4 +245,16 @@ def _parse_item(raw: dict, min_price: int, max_price: int, ex_lower: list[str]):
         url=url,
         source="yahoo_flea",
         image_url=raw.get("thumbnailImageUrl"),
+        category=_category_names(raw),
     )
+
+
+def _category_names(raw: dict) -> list | None:
+    """検索結果の category.path（例: shopping > ファッション > メンズファッション > ジャケット > ダウンベスト）の名前の並び"""
+    cat = raw.get("category")
+    path = cat.get("path") if isinstance(cat, dict) else None
+    if not isinstance(path, list):
+        return None
+    names = [str(p.get("name") or "") for p in path if isinstance(p, dict) and p.get("name")]
+    names = [n for n in names if n != "shopping"]
+    return names or None

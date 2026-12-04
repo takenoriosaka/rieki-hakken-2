@@ -462,7 +462,19 @@ def _parse_json_item(d: dict, max_price: int):
         image_url=image_url,
         end_time=end_time,
         is_auction=is_auction,
+        category=_category_names(d),
     )
+
+
+def _category_names(d: dict) -> list | None:
+    """検索結果の categoryPath（例: オークション > ファッション > メンズファッション > ジャケット、上着 > ダウンジャケット > Lサイズ）
+    の名前の並び。登録モデルのカテゴリー違いの判定に使う（categories.py）"""
+    path = d.get("categoryPath")
+    if not isinstance(path, list):
+        return None
+    names = [str(p.get("name") or "") for p in path if isinstance(p, dict) and p.get("name")]
+    names = [n for n in names if n != "オークション"]
+    return names or None
 
 
 def _parse_product(li, max_price: int):

@@ -62,6 +62,13 @@ def _clean(se: dict) -> dict | None:
         v = [_str(x, 40) for x in (se.get(key) or []) if _str(x, 40)][:30]
         if v:
             e[key] = v
+    try:
+        import categories
+        c = categories.clean(se.get("category"))
+        if c:
+            e["category"] = c
+    except Exception:
+        pass
     e["photos"] = photos
     return e
 
@@ -143,7 +150,7 @@ def import_shared(force: bool = False) -> dict | None:
                     f.write(b)
             entry = {k: e[k] for k in ("id", "brand", "name", "query", "price")}
             entry["enabled"] = False
-            for key in ("words", "numbers", "exclude"):
+            for key in ("words", "numbers", "exclude", "category"):
                 if key in e:
                     entry[key] = e[key]
             entry["photos"] = e["photos"]

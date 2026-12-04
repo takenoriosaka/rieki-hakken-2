@@ -19,6 +19,9 @@ class Item:
     shipping: Optional[int] = None
     base_price: Optional[int] = None
     postage_estimated: bool = False   # True = 送料が取れず仮の金額を足した
+    # 仕入れ先のカテゴリーの名前の並び（上から。例: ["メンズファッション", "ジャケット、上着", "ダウンジャケット"]）。
+    # 取れる仕入れ先だけ（メルカリ・ヤフオク・Yahoo!フリマ・ラクマ・楽天）。登録モデルのカテゴリー違いの判定に使う（categories.py）
+    category: Optional[list] = None
 
 
 @dataclass

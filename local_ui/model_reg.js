@@ -144,6 +144,8 @@ function mrRowHtml(e) {
           <textarea class="text-in mr-area" id="mrEditNumbers" rows="2">${esc((e.numbers || []).join('、'))}</textarea></div>
         <div class="mr-field-wide"><label class="field-label" for="mrEditExclude">除外ワード <small>空欄でOK</small></label>
           <input type="text" class="text-in" id="mrEditExclude" value="${esc((e.exclude || []).join('、'))}"></div>
+        <div class="mr-field-wide"><div class="field-label">カテゴリー <small>メルカリのカテゴリー（性別 &gt; 大分類 &gt; 小分類）。カテゴリーが違う出品を「除外した商品」に入れ、相場の計算からも外します（型番一致は外しません）。種類・袖・丈もここから自動で決めます（保存後に反映）</small></div>
+          ${mrCatSelects(mrCatInit(e))}</div>
         <div class="mr-field-wide"><div class="field-label">種類・形 <small>違う種類（ジャケットを探しているのにベスト など）を外すのに使います。「おまかせ」は名前や写真から自動で決めます</small></div>
           ${mrShapeSelects(e)}
           ${MR && MR.ai_installed ? `<button type="button" class="ghost-btn ml-small" data-mr-guess="${esc(e.id)}" title="登録写真の1枚目を Mac内AI に見せて、種類・丈を推定します（10秒ほど）">📷 写真から推定（Mac内AI）</button>` : ''}
@@ -164,6 +166,7 @@ function mrRowHtml(e) {
         ? `検索ワード：「${esc((e.words || []).join('」「') || '（なし）')}」${(e.exclude || []).length ? `　／　除外：${esc(e.exclude.join('、'))}` : ''}`
         : `検索：「${esc([e.brand, e.query].filter(Boolean).join(' '))}」`}　／　写真 ${e.photos.length}枚</div>
       ${(e.numbers || []).length ? `<div class="mr-meta" title="年の数字が違う型番も同じモデルとして見つけます">型番（${e.numbers.length}個）：${esc(e.numbers.join('、'))}</div>` : ''}
+      <div class="mr-meta" title="カテゴリーが違う出品を外すのに使います（✏️ 編集で変えられます）">カテゴリー：${e.category && e.category.text ? esc(e.category.text) : '<span class="hint">未設定（✏️ 編集で選べます）</span>'}</div>
       ${e.shape && e.shape.text ? `<div class="mr-meta" title="違う種類・形の出品を外すのに使います（✏️ 編集で変えられます）">種類・形：${esc(e.shape.text)}${mrShapeSrc(e)}</div>` : ''}
       ${e.rejected ? `<div class="mr-meta">「違う」を押した出品 <b>${e.rejected}</b>件（次から出しません）</div>` : ''}
       ${mrLearnHtml(e)}
@@ -201,6 +204,58 @@ function mrRender() {
   mrRenderResearch();
 }
 
+// ── カテゴリー（モデル編集。メルカリの 性別 > 大分類 > 小分類 > 細分類）──────────
+// 選択は名前で持つ（mr.cat = {g: ''|'men'|'women'|'both', names: [大分類, 小分類, 細分類]}）。「両方」はメンズ・レディースの木を名前で合わせたもの
+function mrCatTree(g) {
+  const T = (MR && MR.categories) || {};
+  if (g !== 'both') return T[g] || [];
+  const merge = lists => {
+    const out = [], by = {};
+    lists.forEach(list => (list || []).forEach(n => {
+      if (!by[n.name]) { by[n.name] = { id: n.id, name: n.name, kids: [] }; out.push(by[n.name]); }
+      if (n.children) by[n.name].kids.push(n.children);
+    }));
+    out.forEach(n => { if (n.kids.length) n.children = merge(n.kids); delete n.kids; });
+    return out;
+  };
+  return merge([T.men, T.women]);
+}
+function mrCatInit(e) {
+  const c = e.category || {};
+  if (!c.id || !c.path) { mr.cat = { g: '', names: [] }; return mr.cat; }
+  const g = c.both ? 'both' : (c.path[1] === 'メンズ' ? 'men' : 'women');
+  mr.cat = { g, names: c.path.slice(2) };
+  return mr.cat;
+}
+function mrCatSelects(st) {
+  const gOpts = [['', '未設定（カテゴリーで外さない）'], ['men', 'メンズ'], ['women', 'レディース'], ['both', 'メンズ・レディース両方']];
+  let html = `<div><label for="mrCat-g">性別</label><select class="text-in" id="mrCat-g" data-mr-cat="g">${gOpts.map(([v, l]) =>
+    `<option value="${v}" ${v === st.g ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+  let level = st.g ? mrCatTree(st.g) : [];
+  const names = ['大分類', '小分類', '細分類'];
+  for (let i = 0; i < 3 && level && level.length; i++) {
+    const cur = st.names[i] || '';
+    html += `<div><label for="mrCat-${i}">${names[i]}</label><select class="text-in" id="mrCat-${i}" data-mr-cat="${i}">
+      <option value="">${i === 0 ? '選んでください' : '（ここまで）'}</option>${level.map(n =>
+      `<option value="${esc(n.name)}" ${n.name === cur ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></div>`;
+    const node = level.find(n => n.name === cur);
+    if (!node) break;
+    level = node.children;
+  }
+  return `<div class="mr-shape mr-cat">${html}</div>`;
+}
+function mrCatValue() {
+  const st = mr.cat || { g: '', names: [] };
+  if (!st.g) return {};
+  let level = mrCatTree(st.g), id = '';
+  for (const nm of st.names) {
+    const node = (level || []).find(n => n.name === nm);
+    if (!node) break;
+    id = node.id; level = node.children;
+  }
+  return id ? { id, both: st.g === 'both' } : {};
+}
+
 // ── 種類・形（モデル編集）と 学習した内容（「正しい」「違う」から覚えたこと） ──────────
 const MR_SHAPE_NAMES = { item: '種類', length: '丈', boot: 'ブーツの高さ', sleeve: '袖' };
 function mrShapeSelects(e) {
@@ -219,6 +274,7 @@ function mrShapeSrc(e) {
   if (!src.length) return '';
   if (src.every(x => x === 'user')) return '';
   if (src.includes('photo')) return ' <small>（一部は登録写真から自動で推定）</small>';
+  if (src.includes('category')) return ' <small>（カテゴリーなどから自動で決定）</small>';
   return ' <small>（モデル名などから自動で推定）</small>';
 }
 function mrLearnHtml(e) {
@@ -352,6 +408,7 @@ async function mrSaveEdit(id) {
   const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, {
     brand: $('mrEditBrand').value, name: $('mrEditName').value, query: $('mrEditQuery').value, price: $('mrEditPrice').value,
     words: $('mrEditWords').value, numbers: $('mrEditNumbers').value, exclude: $('mrEditExclude').value,
+    category: mrCatValue(),
     shape: Object.fromEntries([...document.querySelectorAll('[data-mr-shape]')].map(el => [el.dataset.mrShape, el.value]).filter(([, v]) => v)) });
   if (!d.ok) { $('mrEditMsg').textContent = d.error || '保存できませんでした'; return; }
   mr.editId = null;
@@ -430,6 +487,15 @@ $('modelView').addEventListener('toggle', e => {
   if (!mr.learnOpen) mr.learnOpen = new Set();
   if (t.open) mr.learnOpen.add(t.dataset.mrLearn); else mr.learnOpen.delete(t.dataset.mrLearn);
 }, true);
+$('modelView').addEventListener('change', e => {
+  const t = e.target;
+  if (!t || !t.dataset || t.dataset.mrCat === undefined) return;
+  const st = mr.cat || (mr.cat = { g: '', names: [] });
+  if (t.dataset.mrCat === 'g') { st.g = t.value; st.names = []; }
+  else { const i = Number(t.dataset.mrCat); st.names = st.names.slice(0, i); if (t.value) st.names[i] = t.value; }
+  const box = t.closest('.mr-cat');
+  if (box) box.outerHTML = mrCatSelects(st);
+});
 $('modelView').addEventListener('change', async e => {
   const t = e.target, ds = t.dataset || {};
   if (t.id === 'mrFiles') { mrAddFiles([...t.files]); t.value = ''; return; }

@@ -562,7 +562,8 @@ def _sold_items(page, keyword: str, count: int, cache_hours: float,
     category_ids: メルカリのカテゴリで絞る（検索URLの category_id。ログインなしで使える）。
     取得結果（価格・タイトル・URL）は DB に cache_hours 時間保存し、ジャンル・性別・特徴の絞り込みはこちらで毎回やり直す"""
     cat = ",".join(str(c) for c in category_ids) if category_ids else ""
-    key = f"{keyword}|{count}" + (f"|cat={cat}" if cat else "")
+    # |c2 = 出品ごとのカテゴリー（cat）を含む形（2026-12-04）。前の形の保存分は使わない
+    key = f"{keyword}|{count}" + (f"|cat={cat}" if cat else "") + "|c2"
     if key in _memo:
         return _memo[key]
     cached = _cache_get(key, cache_hours)
@@ -575,7 +576,7 @@ def _sold_items(page, keyword: str, count: int, cache_hours: float,
     print(f"  [Mercari] 「{keyword}」の売り切れを取得中..." + ("（メルカリのカテゴリで絞り込み）" if cat else ""))
     stats["sold_fetch"] += 1
     got = mercari_scraper.get_sold_items(page, keyword, count=count, category_ids=category_ids)
-    items = [{"price": r["price"], "title": r.get("title", ""), "url": r.get("url", "")} for r in got]
+    items = [{"price": r["price"], "title": r.get("title", ""), "url": r.get("url", ""), "cat": r.get("cat")} for r in got]
     print(f"    → {len(items)}件")
     if items:
         _cache_put(key, items)

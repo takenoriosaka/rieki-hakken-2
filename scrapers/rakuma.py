@@ -232,10 +232,24 @@ def _parse_card(div, min_price: int, max_price: int, ex_lower: list[str]):
         noscript_img = div.select_one("noscript img")
         image_url = noscript_img.get("src") if noscript_img else None
 
+    link = div.select_one("a.link_search_image")
     return Item(
         title=title,
         price=price,
         url=url,
         source="rakuma",
         image_url=image_url,
+        category=category_names(link.get("title", "") if link else ""),
     )
+
+
+# 検索結果の写真のリンクの title の末尾「…メンズのジャケット/アウター(ダウンジャケット)の商品詳細ページへのリンク」（2026-12-04 確認）
+_CAT_TITLE_RE = re.compile(r"(?:^|[\s)の])(メンズ|レディース|キッズ[^の\s]*|ベビー[^の\s]*)の([^()\s]+)\((.*)\)の商品詳細ページへのリンク$")
+
+
+def category_names(link_title: str) -> list | None:
+    """ラクマの検索結果のカテゴリー → 名前の並び（例: ["メンズ", "ジャケット/アウター", "ダウンジャケット"]）。取れなければ None"""
+    m = _CAT_TITLE_RE.search(link_title or "")
+    if not m:
+        return None
+    return [m.group(1), m.group(2), m.group(3)]
