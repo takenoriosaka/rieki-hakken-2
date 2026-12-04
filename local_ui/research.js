@@ -624,7 +624,7 @@ function renderResults() {
     const over = items.filter(d => d.free_info && d.free_info.registered && d.free_info.registered.over_cap);
     const main = items.filter(d => !over.includes(d));
     const mk = tierMarket(items);
-    container.innerHTML = (mk ? `<div class="tier-market">💴 ${esc(mk.basis)}</div>` : '') + ['A', 'B', 'C', ''].map(t => {
+    container.innerHTML = (mk && mk.cap != null ? `<div class="tier-market">💴 仕入れ上限 ${yen(mk.cap)}（送料込み）</div>` : '') + ['A', 'B', 'C', ''].map(t => {
       const group = main.filter(d => { const r = d.free_info && d.free_info.registered; return ((r && r.tier) || '') === t; });
       if (!group.length) return '';
       const head = TIER_HEADS[t] || ['その他', ''];
@@ -650,7 +650,7 @@ const TIER_HEADS = {
   B: ['B モデル名一致', '商品名か説明文にモデル名がある。写真が似ている順。'],
   C: ['C 写真だけ似ている', '型番もモデル名も書かれていないが、写真が似ている。別の商品のこともあるので写真で確かめてください。'],
 };
-// 仕入れ上限の根拠（モデルが1つだけのときに上に1行出す）
+// 仕入れ上限の金額（モデルが1つだけのときに上に1行出す。中央値・件数などの根拠は出さない）
 function tierMarket(items) {
   const ms = new Map();
   items.forEach(d => { const r = d.free_info && d.free_info.registered; if (r && r.market) ms.set(r.id, r.market); });
@@ -671,7 +671,6 @@ function tierReason(r) {
   if (r.tier === 'A') parts.push(`型番 ${r.matched} が一致${r.matched_in === '説明文' ? '（説明文）' : ''}`);
   else if (r.tier === 'B') parts.push(`${r.matched_in || 'タイトル'}に『${r.matched}』`);
   else parts.push('型番・モデル名の記載なし');
-  if (r.similarity != null) parts.push(`写真の似ている度 ${Number(r.similarity).toFixed(2)}`);
   return parts.join('　／　');
 }
 function tierKey(d) {
@@ -750,7 +749,7 @@ function cardHtml(d) {
         ${regBadge(d)}
       </div>
       ${reg ? learnNoteHtml(d, reg) : ''}
-      ${reg ? `<div class="cmp-reason mr-tier-${esc(reg.tier || '')}">${esc(reg.tier ? tierReason(reg) : `写真の似ている度 ${Math.round((reg.similarity || 0) * 100)}%（${reg.level === 'weak' ? '似ている・要確認' : '一致'}）`)}</div>${capLine(reg, d)}` : ''}
+      ${reg ? `${reg.tier ? `<div class="cmp-reason mr-tier-${esc(reg.tier)}">${esc(tierReason(reg))}</div>` : ''}${capLine(reg, d)}` : ''}
       ${regInfoHtml(d)}
       ${photoConditionHtml(d)}
       <div class="card-brand">${esc(d.brand || '')}</div>
@@ -791,7 +790,7 @@ function learnNoteHtml(d, reg) {
   if (reg.excluded && !isRighted(d)) out.push(`<div class="learn-note ex">🚫 除外：${esc(reg.excluded.reason)}</div>`);
   const lr = reg.learn || {};
   if (lr.right_before) out.push('<div class="learn-note ok">✓ 前に「正しい」にした商品です</div>');
-  if (lr.demoted) out.push(`<div class="learn-note down">⚠ 順位を下げました：${esc(lr.note || '「違う」にした商品に似ています')}</div>`);
+  if (lr.demoted) out.push(`<div class="learn-note down">⚠ 順位を下げました：${esc(String(lr.note || '「違う」にした商品に似ています').replace(/（似ている度[^）]*）/g, ''))}</div>`);
   return out.join('');
 }
 
@@ -804,20 +803,17 @@ function regBadge(d) {
     const tip = { A: '型番が登録した型番（年式違いも含む）と同じ', B: '商品名か説明文にモデル名がある', C: '型番・モデル名は無いが、写真が登録写真に似ている（要確認）' }[r.tier] || '';
     return `<span class="badge conf mr-tier mr-tier-${esc(r.tier)}" title="${esc(tip)}">${esc(r.tier)} ${esc(r.tier_label || '')}</span>`;
   }
-  return `<span class="badge conf conf-${esc(f.confidence)}" title="出品の写真と登録した写真の似ている度">${r.level === 'weak' ? '📷 似ている（要確認）' : '📷 写真が一致'}</span>`;
+  return `<span class="badge conf conf-${esc(f.confidence)}" title="出品の写真と登録した写真の比べ方">${r.level === 'weak' ? '📷 似ている（要確認）' : '📷 写真が一致'}</span>`;
 }
-// 相場の根拠
+// カードの補足（相場の根拠＝中央値・件数・検索した言葉は出さない。要確認の注意と、他の仕入れ先の同じ商品だけ）
 function regInfoHtml(d) {
   const f = d.free_info;
   const r = f && f.registered;
   if (!r) return '';
-  return `<div class="free-info mr-basis"><div>
-      <div class="fi-head">📊 相場の根拠</div>
-      <div class="fi-basis">${r.market ? `${esc(r.market.basis)}` : `登録した相場 <b>${yen(r.price)}</b>（自分で入力）に、出品の状態を掛けて計算`}
-        ${r.found_by ? `<br><span class="fi-sub">検索した言葉：「${esc(r.found_by)}」</span>` : ''}</div>
-      ${(r.tier ? r.tier === 'C' : r.level === 'weak') ? '<div class="fi-note">※ 別のモデルが混ざることがある似かたです。左の登録写真と見比べてください</div>' : ''}
-      ${(f.also_on || []).length ? `<div class="fi-sub">同じ商品が他の仕入れ先にも: ${f.also_on.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(SOURCE_LABELS[a.source] || a.source)} ${yen(a.price)}</a>`).join('・')}</div>` : ''}
-    </div></div>`;
+  const note = (r.tier ? r.tier === 'C' : r.level === 'weak') ? '<div class="fi-note">※ 別のモデルが混ざることがある似かたです。左の登録写真と見比べてください</div>' : '';
+  const also = (f.also_on || []).length ? `<div class="fi-sub">同じ商品が他の仕入れ先にも: ${f.also_on.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(SOURCE_LABELS[a.source] || a.source)} ${yen(a.price)}</a>`).join('・')}</div>` : '';
+  if (!note && !also) return '';
+  return `<div class="free-info mr-basis"><div>${note}${also}</div></div>`;
 }
 
 // 写真で傷・汚れ確認（無料・Mac内AI）の判定（写真だけで探すモデルの結果に付くことがある）
