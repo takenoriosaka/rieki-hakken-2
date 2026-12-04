@@ -507,7 +507,7 @@ async function rightDeal(url) {
       body: JSON.stringify(feedbackBody(d, r, 'right', '')) })).json();
     if (res.models && typeof MR !== 'undefined') MR = res.models;
     showToastLine(res.ok ? (r.excluded ? '「正しい」を記録しました。この外し方は次から使いません。写真もお手本として覚えました。'
-      : '「正しい」を記録しました。写真をお手本として覚え、似ている出品を上に出します。') : (res.error || '記録できませんでした'));
+      : '「正しい」を記録しました。写真をお手本として覚え、次のリサーチの並び順に使います。') : (res.error || '記録できませんでした'));
   } catch (err) { showToastLine('サーバーに接続できないため、記録できませんでした'); }
 }
 async function undoReject(url, id) {
@@ -568,9 +568,10 @@ function renderResults() {
   // 検索ワード・型番の結果は、A/B/C の数を「上限内」だけで数える（下の見出しの件数と同じ。上限を超えている出品は別に数える）
   const isOver = r => !!(r.free_info && r.free_info.registered && r.free_info.registered.over_cap);
   const confCounts = all.reduce((m, r) => { const c = r.free_info && r.free_info.confidence; if (c && !(hasTier && isOver(r))) m[c] = (m[c] || 0) + 1; return m; }, {});
-  $('confFilterRow').hidden = !Object.keys(confCounts).length;
-  if (filterConf && !confCounts[filterConf]) filterConf = '';
-  const confLabel = hasTier ? { 高: 'A 型番一致', 中: 'B モデル名一致', 低: 'C 写真だけ似ている' } : { 高: '写真が一致', 中: '似ている（要確認）', 低: 'その他' };
+  // 写真だけのモデル（A/B/C なし）の確かさは写真の似かたなので、絞り込みのチップを出さない（並び順はそのまま）
+  $('confFilterRow').hidden = !hasTier || !Object.keys(confCounts).length;
+  if (filterConf && (!hasTier || !confCounts[filterConf])) filterConf = '';
+  const confLabel = { 高: `A ${TIER_NAMES.A}`, 中: `B ${TIER_NAMES.B}`, 低: `C ${TIER_NAMES.C}` };
   $('confFilter').innerHTML = chip('data-fconf', '', 'すべて', all.length, filterConf) +
     ['高', '中', '低'].filter(k => confCounts[k]).map(k => chip('data-fconf', k, confLabel[k], confCounts[k], filterConf)).join('');
   $('sourceFilter').innerHTML = chip('data-fsource', '', 'すべて', all.length, filterSource) +
@@ -645,10 +646,12 @@ function excludedHtml(list) {
       <div class="card-grid">${list.map(cardHtml).join('')}</div></details>`;
 }
 
+// 段階の名前（画面に出す名前。写真の一致・似かたには触れない。サーバーの tier_label は使わない）
+const TIER_NAMES = { A: '型番一致', B: 'モデル名一致', C: '型番・モデル名の記載なし' };
 const TIER_HEADS = {
   A: ['A 型番一致', '商品名か説明文の型番が、登録した型番と同じ（年式・色違いも含む）。いちばん確か。'],
-  B: ['B モデル名一致', '商品名か説明文にモデル名がある。写真が似ている順。'],
-  C: ['C 写真だけ似ている', '型番もモデル名も書かれていないが、写真が似ている。別の商品のこともあるので写真で確かめてください。'],
+  B: ['B モデル名一致', '商品名か説明文にモデル名がある。'],
+  C: ['C 型番・モデル名の記載なし（自分で確認）', '型番もモデル名も書かれていない出品です。別の商品のことも多いので、左の登録した写真と見比べて自分で確かめてください。'],
 };
 // 仕入れ上限の金額（モデルが1つだけのときに上に1行出す。中央値・件数などの根拠は出さない）
 function tierMarket(items) {
@@ -778,7 +781,7 @@ function judgeHtml(d, reg) {
   }
   const right = isRighted(d);
   return `<div class="mark-btns judge-btns">
-    <button type="button" class="mark-btn right-btn ${right ? 'on' : ''}" data-right="${u}" title="このモデルで合っている。写真をお手本として覚え、似ている出品を上に出します${reg.excluded ? '（この外し方は次から使いません）' : ''}">${right ? '✓ 正しい（記録済み）' : '✓ 正しい'}</button>
+    <button type="button" class="mark-btn right-btn ${right ? 'on' : ''}" data-right="${u}" title="このモデルで合っている。写真をお手本として覚え、次のリサーチの並び順に使います${reg.excluded ? '（この外し方は次から使いません）' : ''}">${right ? '✓ 正しい（記録済み）' : '✓ 正しい'}</button>
     <button type="button" class="mark-btn reject-btn" data-reject="${u}" title="このモデルではない。何が違ったかを書けます（空でもOK）。この画面から消え、次のリサーチからも出しません">✕ 違う</button>
   </div>`;
 }
@@ -788,7 +791,11 @@ function learnNoteHtml(d, reg) {
   if (reg.excluded && !isRighted(d)) out.push(`<div class="learn-note ex">🚫 除外：${esc(reg.excluded.reason)}</div>`);
   const lr = reg.learn || {};
   if (lr.right_before) out.push('<div class="learn-note ok">✓ 前に「正しい」にした商品です</div>');
-  if (lr.demoted) out.push(`<div class="learn-note down">⚠ 順位を下げました：${esc(String(lr.note || '「違う」にした商品に似ています').replace(/（似ている度[^）]*）/g, ''))}</div>`);
+  // 写真の似かたは出さない（「違う」の写真に似ている → 中立な言い方に置きかえる）
+  if (lr.demoted) {
+    const note = String(lr.note || '');
+    out.push(`<div class="learn-note down">⚠ 順位を下げました：${esc(!note || /似/.test(note) ? '前に「違う」にした商品を参考にしました' : note)}</div>`);
+  }
   return out.join('');
 }
 
@@ -798,20 +805,19 @@ function regBadge(d) {
   const r = f && f.registered;
   if (!r) return '';
   if (r.tier) {
-    const tip = { A: '型番が登録した型番（年式違いも含む）と同じ', B: '商品名か説明文にモデル名がある', C: '型番・モデル名は無いが、写真が登録写真に似ている（要確認）' }[r.tier] || '';
-    return `<span class="badge conf mr-tier mr-tier-${esc(r.tier)}" title="${esc(tip)}">${esc(r.tier)} ${esc(r.tier_label || '')}</span>`;
+    const tip = { A: '型番が登録した型番（年式違いも含む）と同じ', B: '商品名か説明文にモデル名がある', C: '型番・モデル名が書かれていない（登録した写真と見比べて自分で確認）' }[r.tier] || '';
+    return `<span class="badge conf mr-tier mr-tier-${esc(r.tier)}" title="${esc(tip)}">${esc(r.tier)} ${esc(TIER_NAMES[r.tier] || '')}</span>`;
   }
-  return `<span class="badge conf conf-${esc(f.confidence)}" title="出品の写真と登録した写真の比べ方">${r.level === 'weak' ? '📷 似ている（要確認）' : '📷 写真が一致'}</span>`;
+  return '';   // 写真だけのモデルの「写真が一致／似ている」の印は出さない
 }
-// カードの補足（相場の根拠＝中央値・件数・検索した言葉は出さない。要確認の注意と、他の仕入れ先の同じ商品だけ）
+// カードの補足（相場の根拠＝中央値・件数・検索した言葉、写真の似かたは出さない。他の仕入れ先の同じ商品だけ）
 function regInfoHtml(d) {
   const f = d.free_info;
   const r = f && f.registered;
   if (!r) return '';
-  const note = (r.tier ? r.tier === 'C' : r.level === 'weak') ? '<div class="fi-note">※ 別のモデルが混ざることがある似かたです。左の登録写真と見比べてください</div>' : '';
   const also = (f.also_on || []).length ? `<div class="fi-sub">同じ商品が他の仕入れ先にも: ${f.also_on.map(a => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(SOURCE_LABELS[a.source] || a.source)} ${yen(a.price)}</a>`).join('・')}</div>` : '';
-  if (!note && !also) return '';
-  return `<div class="free-info mr-basis"><div>${note}${also}</div></div>`;
+  if (!also) return '';
+  return `<div class="free-info mr-basis"><div>${also}</div></div>`;
 }
 
 // 写真で傷・汚れ確認（無料・Mac内AI）の判定（写真だけで探すモデルの結果に付くことがある）
