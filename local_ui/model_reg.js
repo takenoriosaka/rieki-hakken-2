@@ -144,6 +144,10 @@ function mrRowHtml(e) {
           <textarea class="text-in mr-area" id="mrEditNumbers" rows="2">${esc((e.numbers || []).join('、'))}</textarea></div>
         <div class="mr-field-wide"><label class="field-label" for="mrEditExclude">除外ワード <small>空欄でOK</small></label>
           <input type="text" class="text-in" id="mrEditExclude" value="${esc((e.exclude || []).join('、'))}"></div>
+        <div class="mr-field-wide"><div class="field-label">種類・形 <small>違う種類（ジャケットを探しているのにベスト など）を外すのに使います。「おまかせ」は名前や写真から自動で決めます</small></div>
+          ${mrShapeSelects(e)}
+          ${MR && MR.ai_installed ? `<button type="button" class="ghost-btn ml-small" data-mr-guess="${esc(e.id)}" title="登録写真の1枚目を Mac内AI に見せて、種類・丈を推定します（10秒ほど）">📷 写真から推定（Mac内AI）</button>` : ''}
+          <span class="hint" id="mrGuessMsg"></span></div>
       </div>
       <div class="mr-row-btns">
         <button type="button" class="primary-btn" data-mr-save="${esc(e.id)}">保存</button>
@@ -160,7 +164,9 @@ function mrRowHtml(e) {
         ? `検索ワード：「${esc((e.words || []).join('」「') || '（なし）')}」${(e.exclude || []).length ? `　／　除外：${esc(e.exclude.join('、'))}` : ''}`
         : `検索：「${esc([e.brand, e.query].filter(Boolean).join(' '))}」`}　／　写真 ${e.photos.length}枚</div>
       ${(e.numbers || []).length ? `<div class="mr-meta" title="年の数字が違う型番も同じモデルとして見つけます">型番（${e.numbers.length}個）：${esc(e.numbers.join('、'))}</div>` : ''}
+      ${e.shape && e.shape.text ? `<div class="mr-meta" title="違う種類・形の出品を外すのに使います（✏️ 編集で変えられます）">種類・形：${esc(e.shape.text)}${mrShapeSrc(e)}</div>` : ''}
       ${e.rejected ? `<div class="mr-meta">「違う」を押した出品 <b>${e.rejected}</b>件（次から出しません）</div>` : ''}
+      ${mrLearnHtml(e)}
       ${(e.exclude_suggest || []).length ? `<div class="mr-suggest">除外ワード候補：${e.exclude_suggest.map(x =>
           `<span class="mr-sg">${esc(x.word)}<small>（違う${x.count}件に出現）</small><button type="button" class="ghost-btn ml-small" data-mr-addex="${esc(e.id)}" data-word="${esc(x.word)}">追加</button></span>`).join('')}</div>` : ''}
       ${mr.soldFor === e.id ? mrSoldHtml(e) : ''}
@@ -193,6 +199,47 @@ function mrRender() {
   $('mrList').innerHTML = es.length ? es.map(mrRowHtml).join('')
     : '<div class="mr-empty">まだ登録がありません。上の欄に、ブランド・モデル名・相場・写真を入れて登録してください。</div>';
   mrRenderResearch();
+}
+
+// ── 種類・形（モデル編集）と 学習した内容（「正しい」「違う」から覚えたこと） ──────────
+const MR_SHAPE_NAMES = { item: '種類', length: '丈', boot: 'ブーツの高さ', sleeve: '袖' };
+function mrShapeSelects(e) {
+  const labels = (MR && MR.shape_labels) || {};
+  const sh = e.shape || { user: {}, use: {}, src: {} };
+  return `<div class="mr-shape">${Object.keys(MR_SHAPE_NAMES).map(k => {
+    const auto = sh.src && sh.src[k] && sh.src[k] !== 'user' && sh.use[k] ? `おまかせ（${(labels[k] || {})[sh.use[k]] || sh.use[k]}）` : 'おまかせ';
+    const cur = (sh.user || {})[k] || '';
+    const opts = [['', auto], ['none', '判定しない'], ...Object.entries(labels[k] || {})];
+    return `<div><label for="mrShape-${k}">${esc(MR_SHAPE_NAMES[k])}</label><select class="text-in" id="mrShape-${k}" data-mr-shape="${k}">${opts.map(([v, l]) =>
+      `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+  }).join('')}</div>`;
+}
+function mrShapeSrc(e) {
+  const src = Object.values((e.shape && e.shape.src) || {});
+  if (!src.length) return '';
+  if (src.every(x => x === 'user')) return '';
+  if (src.includes('photo')) return ' <small>（一部は登録写真から自動で推定）</small>';
+  return ' <small>（モデル名などから自動で推定）</small>';
+}
+function mrLearnHtml(e) {
+  const L = e.learn;
+  if (!L || !(L.right || L.wrong || L.words.length || L.points.length || L.allow.length)) return '';
+  const del = (kind, value, title) => `<button type="button" class="mr-thumb-x mr-learn-x" data-mr-learndel="${esc(e.id)}" data-kind="${kind}" data-value="${esc(value)}" title="${esc(title)}" aria-label="${esc(title)}">×</button>`;
+  const chip = (kind, text, sub) => `<span class="mr-sg">${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}${del(kind, text, 'これを忘れる（消す）')}</span>`;
+  const open = mr.learnOpen && mr.learnOpen.has(e.id);
+  return `<details class="mr-learn" data-mr-learn="${esc(e.id)}" ${open ? 'open' : ''}>
+    <summary>📚 学習した内容（正しい ${L.right}件・違う ${L.wrong}件・除外ワード ${L.words.length}個）</summary>
+    <div class="hint">結果カードの「✓ 正しい」「✕ 違う」から覚えたことです。次のリサーチで自動で使います。合わないものは × で消せます。</div>
+    ${L.words.length ? `<div class="mr-learn-sec"><h4>覚えた除外ワード（この言葉がある出品は「除外した商品」に入れます）</h4><div class="mr-learn-chips">${L.words.map(w => chip('word', w.word, w.by === 'ai' ? '（AI）' : '')).join('')}</div></div>` : ''}
+    ${L.points.length ? `<div class="mr-learn-sec"><h4>見分けポイント（Mac内AI が写真を見るときに使います）</h4><div class="mr-learn-chips">${L.points.map(p => chip('point', p.text, '')).join('')}</div></div>` : ''}
+    ${L.allow.length ? `<div class="mr-learn-sec"><h4>除外しない言葉（「除外した商品」で「正しい」を押したもの）</h4><div class="mr-learn-chips">${L.allow.map(a => chip('allow', a.text, '')).join('')}</div></div>` : ''}
+    ${L.examples.length ? `<div class="mr-learn-sec"><h4>お手本（正しい例）と 違う例</h4><div class="mr-learn-ex">${L.examples.map(x => `<div class="mr-ex">
+        ${x.photo ? `<img src="${esc(mrPhotoUrl(x.photo))}" alt="" loading="lazy">` : '<div class="cmp-img noimg">📷</div>'}
+        <div class="${x.kind === 'right' ? 'k-right' : 'k-wrong'}">${x.kind === 'right' ? '✓ 正しい' : '✕ 違う'}</div>
+        ${x.reason ? `<div>理由：${esc(x.reason)}${x.learning ? '<small>（覚えています…）</small>' : ''}</div>` : ''}
+        <a class="mr-ex-title" href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">${esc(x.title || x.url)}</a>
+        ${del('example', x.url, 'この記録を消す（違うの記録なら、次のリサーチでまた出ます）')}</div>`).join('')}</div></div>` : ''}
+  </details>`;
 }
 
 // ── メルカリの売り切れ写真から登録写真を足す ───────────────────
@@ -304,7 +351,8 @@ function mrScrollResearch() { $('mrResearch').scrollIntoView({ behavior: 'smooth
 async function mrSaveEdit(id) {
   const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, {
     brand: $('mrEditBrand').value, name: $('mrEditName').value, query: $('mrEditQuery').value, price: $('mrEditPrice').value,
-    words: $('mrEditWords').value, numbers: $('mrEditNumbers').value, exclude: $('mrEditExclude').value });
+    words: $('mrEditWords').value, numbers: $('mrEditNumbers').value, exclude: $('mrEditExclude').value,
+    shape: Object.fromEntries([...document.querySelectorAll('[data-mr-shape]')].map(el => [el.dataset.mrShape, el.value]).filter(([, v]) => v)) });
   if (!d.ok) { $('mrEditMsg').textContent = d.error || '保存できませんでした'; return; }
   mr.editId = null;
   mrRender();
@@ -352,9 +400,36 @@ $('modelView').addEventListener('click', async e => {
   if (ds.mrSoldadd) { mrAddSold(ds.mrSoldadd); return; }
   if (ds.mrSoldclose !== undefined) { mr.soldFor = null; mrRender(); return; }
   if (ds.mrAddex) { mrAddExclude(ds.mrAddex, ds.word); return; }
+  if (ds.mrLearndel) {
+    const d = await mrApi('POST', `/api/models/${encodeURIComponent(ds.mrLearndel)}/learn/delete`, { kind: ds.kind, value: ds.value });
+    mrMsg(d.ok ? '消しました' : (d.error || '消せませんでした'), !!d.ok);
+    mrRender();
+    return;
+  }
+  if (ds.mrGuess) {
+    t.disabled = true; $('mrGuessMsg').textContent = '登録写真を見ています…（10〜30秒）';
+    const d = await mrApi('POST', `/api/models/${encodeURIComponent(ds.mrGuess)}/shape/guess`);
+    t.disabled = false;
+    if (!d.ok) { $('mrGuessMsg').textContent = d.error || '推定できませんでした'; return; }
+    const e2 = mrEntries().find(x => x.id === ds.mrGuess);
+    const keep = Object.fromEntries([...document.querySelectorAll('[data-mr-shape]')].map(el => [el.dataset.mrShape, el.value]));
+    const box = t.closest('.mr-field-wide');
+    if (box && e2) {
+      box.querySelector('.mr-shape').outerHTML = mrShapeSelects(e2);
+      Object.entries(keep).forEach(([k, v]) => { const el = document.querySelector(`[data-mr-shape="${k}"]`); if (el) el.value = v; });
+    }
+    $('mrGuessMsg').textContent = `写真からの推定：${d.text || '分かりませんでした'}（「おまかせ」のときに使います）`;
+    return;
+  }
   if (ds.mrOnly) { mr.target = 'id:' + ds.mrOnly; mrRenderResearch(); mrScrollResearch(); return; }
   if (ds.mrPer) { cond.per_source = Number(ds.mrPer); saveState(); mrRenderResearch(); return; }
 });
+$('modelView').addEventListener('toggle', e => {
+  const t = e.target;
+  if (!t.dataset || !t.dataset.mrLearn) return;
+  if (!mr.learnOpen) mr.learnOpen = new Set();
+  if (t.open) mr.learnOpen.add(t.dataset.mrLearn); else mr.learnOpen.delete(t.dataset.mrLearn);
+}, true);
 $('modelView').addEventListener('change', async e => {
   const t = e.target, ds = t.dataset || {};
   if (t.id === 'mrFiles') { mrAddFiles([...t.files]); t.value = ''; return; }

@@ -60,9 +60,24 @@ document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fgenre]');
   if (fg) { filterGenre = fg.dataset.fgenre; renderResults(); return; }
   const rj = e.target.closest('[data-reject]');
-  if (rj) { rejectDeal(rj.dataset.reject); return; }
+  if (rj) { openWrong(rj.dataset.reject); return; }
+  const ws = e.target.closest('[data-wrong-send]');
+  if (ws) { rejectDeal(ws.dataset.wrongSend); return; }
+  const wc = e.target.closest('[data-wrong-cancel]');
+  if (wc) { delete WRONG_OPEN[wc.dataset.wrongCancel]; renderResults(); return; }
+  const rt = e.target.closest('[data-right]');
+  if (rt) { rightDeal(rt.dataset.right); return; }
   const ur = e.target.closest('[data-unreject]');
   if (ur) { undoReject(ur.dataset.unreject, ur.dataset.mid); return; }
+});
+
+document.addEventListener('input', e => {
+  const t = e.target.closest('[data-wrong-text]');
+  if (t) WRONG_OPEN[t.dataset.wrongText] = t.value;
+});
+document.addEventListener('keydown', e => {
+  const t = e.target.closest && e.target.closest('[data-wrong-text]');
+  if (t && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); rejectDeal(t.dataset.wrongText); }
 });
 
 // ── 設定の保存/復元（localStorage。仕入れ先・取得件数・最低利益額） ───────────
@@ -425,23 +440,74 @@ function showResultsView() {
   showView('result');
 }
 
-// 「✕ 違う」を押した出品（モデルID|URL）。保存はサーバーの model_feedback.json
+// 「✕ 違う」「✓ 正しい」を押した出品（モデルID|URL）。保存はサーバーの model_feedback.json（この Mac だけ）
 const REJECTED = new Set();
+const RIGHTED = new Set();
+const WRONG_OPEN = {};         // 「違う」の理由を入れている途中のカード（URL → 入力中の文）
 function isRejected(d) {
   const r = d.free_info && d.free_info.registered;
   return !!(r && r.id && REJECTED.has(r.id + '|' + d.url));
+}
+function isRighted(d) {
+  const r = d.free_info && d.free_info.registered;
+  return !!(r && r.id && RIGHTED.has(r.id + '|' + d.url));
+}
+function isExcluded(d) {
+  const r = d.free_info && d.free_info.registered;
+  return !!(r && r.excluded && !isRighted(d));
+}
+function openWrong(url) {
+  if (WRONG_OPEN[url] === undefined) WRONG_OPEN[url] = '';
+  renderResults();
+  const el = document.querySelector(`[data-wrong-text="${CSS.escape(url)}"]`);
+  if (el) el.focus();
+}
+function feedbackBody(d, r, kind, reason) {
+  const ex = r.excluded || {};
+  return { kind, model_id: r.id, url: d.url, title: d.title, source: d.source, tier: r.tier, matched: r.matched, found_by: r.found_by,
+    image_url: d.image_url || '', reason: reason || '', excluded_by: ex.by || '', excluded_text: ex.text || '' };
 }
 async function rejectDeal(url) {
   const d = (RESULTS || []).find(x => x.url === url);
   const r = d && d.free_info && d.free_info.registered;
   if (!r) return;
+  const reason = String(WRONG_OPEN[url] || '').trim();
+  delete WRONG_OPEN[url];
   REJECTED.add(r.id + '|' + url);
+  RIGHTED.delete(r.id + '|' + url);
   renderResults();
   try {
     const res = await (await fetch('/api/models/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_id: r.id, url, title: d.title, source: d.source, tier: r.tier, matched: r.matched, found_by: r.found_by }) })).json();
+      body: JSON.stringify(feedbackBody(d, r, 'wrong', reason)) })).json();
     if (res.models && typeof MR !== 'undefined') MR = res.models;
-    showToastLine(res.ok ? `「違う」を記録しました（このモデルで ${res.feedback.count}件）。次のリサーチから出しません。` : (res.error || '記録できませんでした'), url, r.id);
+    showToastLine(res.ok ? `「違う」を記録しました（このモデルで ${res.feedback.count}件）。次のリサーチから出しません。` +
+      (reason ? '理由から覚えた言葉は、モデル登録の「📚 学習した内容」に出ます（少しかかることがあります）。' : '') : (res.error || '記録できませんでした'), url, r.id);
+  } catch (err) { showToastLine('サーバーに接続できないため、記録できませんでした'); }
+}
+async function rightDeal(url) {
+  const d = (RESULTS || []).find(x => x.url === url);
+  const r = d && d.free_info && d.free_info.registered;
+  if (!r) return;
+  const key = r.id + '|' + url;
+  if (RIGHTED.has(key)) {          // もう一度押すと取り消し
+    RIGHTED.delete(key);
+    renderResults();
+    try {
+      const res = await (await fetch('/api/models/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: r.id, url, undo: true }) })).json();
+      if (res.models && typeof MR !== 'undefined') MR = res.models;
+    } catch (err) { /* 次のリサーチで直る */ }
+    showToastLine('「正しい」を取り消しました');
+    return;
+  }
+  RIGHTED.add(key);
+  renderResults();
+  try {
+    const res = await (await fetch('/api/models/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(feedbackBody(d, r, 'right', '')) })).json();
+    if (res.models && typeof MR !== 'undefined') MR = res.models;
+    showToastLine(res.ok ? (r.excluded ? '「正しい」を記録しました。この外し方は次から使いません。写真もお手本として覚えました。'
+      : '「正しい」を記録しました。写真をお手本として覚え、似ている出品を上に出します。') : (res.error || '記録できませんでした'));
   } catch (err) { showToastLine('サーバーに接続できないため、記録できませんでした'); }
 }
 async function undoReject(url, id) {
@@ -477,7 +543,10 @@ function renderResults() {
   if (cs) metaParts.push(`条件：${cs}`);
   $('resultMeta').textContent = metaParts.join('　');
 
-  const all = RESULTS.slice();
+  const allRows = RESULTS.slice();
+  // 種類・形・覚えた除外ワードで外した商品は、件数に入れず一番下の「除外した商品」に出す
+  const excludedAll = allRows.filter(r => isExcluded(r) && !isRejected(r));
+  const all = allRows.filter(r => !isExcluded(r));
   const total = all.reduce((a, r) => a + (Number(r.estimated_profit) || 0), 0);
   const best = all.slice().sort((a, b) => b.estimated_profit - a.estimated_profit)[0];
   const nOver = all.filter(r => r.free_info && r.free_info.registered && r.free_info.registered.tier && r.free_info.registered.over_cap).length;
@@ -530,6 +599,7 @@ function renderResults() {
   $('countLine').textContent = items.length === all.length ? `${items.length}件を表示中` : `${all.length}件中 ${items.length}件を表示中`;
 
   const container = $('cardsContainer');
+  const exHtml = excludedHtml(excludedAll);
   if (!all.length && running) {
     container.innerHTML = `<div class="empty">
       <div class="empty-icon">⏳</div>
@@ -542,11 +612,11 @@ function renderResults() {
       <div class="empty-icon">🔎</div>
       <div class="empty-title">同じモデルの出品は見つかりませんでした</div>
       <div class="empty-text">検索ワードを増やす・仕入れ先を増やす・取得件数を増やすと見つかりやすくなります。</div>
-      <button type="button" class="primary-btn" onclick="showModels()">モデル登録にもどる</button></div>`;
+      <button type="button" class="primary-btn" onclick="showModels()">モデル登録にもどる</button></div>` + exHtml;
     return;
   }
   if (!items.length) {
-    container.innerHTML = '<div class="empty"><div class="empty-title">この絞り込みに当てはまる商品はありません</div></div>';
+    container.innerHTML = '<div class="empty"><div class="empty-title">この絞り込みに当てはまる商品はありません</div></div>' + exHtml;
     return;
   }
   // 検索ワード・型番で探した結果は「一致の強さ」順のとき A / B / C の見出しで分ける
@@ -562,10 +632,17 @@ function renderResults() {
         group.map(cardHtml).join('');
     }).join('') + (over.length ? `<details class="over-cap"><summary>上限を超えている <span class="tier-count">${over.length}件</span>
         <small>本体＋送料が仕入れ上限より高い出品（値下げを待つなら参考に）</small></summary>
-        <div class="card-grid">${over.map(cardHtml).join('')}</div></details>` : '');
+        <div class="card-grid">${over.map(cardHtml).join('')}</div></details>` : '') + exHtml;
     return;
   }
-  container.innerHTML = items.map(cardHtml).join('');
+  container.innerHTML = items.map(cardHtml).join('') + exHtml;
+}
+// 一番下の折りたたみ「除外した商品（理由つき）」。消さずに残し、間違って外れていたら「正しい」で戻せる
+function excludedHtml(list) {
+  if (!list.length) return '';
+  return `<details class="over-cap excluded-box"><summary>除外した商品（理由つき） <span class="tier-count">${list.length}件</span>
+      <small>種類・形が違う（ベスト・丈など）や、覚えた除外ワードで外した商品。間違って外れていたら「✓ 正しい」を押すと、次から外しません</small></summary>
+      <div class="card-grid">${list.map(cardHtml).join('')}</div></details>`;
 }
 
 const TIER_HEADS = {
@@ -600,7 +677,10 @@ function tierReason(r) {
 function tierKey(d) {
   const r = d.free_info && d.free_info.registered;
   const t = r && r.tier ? 'ABC'.indexOf(r.tier) : 3;
-  return [t < 0 ? 3 : t, (r && r.similarity) || 0];
+  const lr = (r && r.learn) || {};
+  // 同じ段階の中では、前に「正しい」にした出品を先に、「違う」の例に似ている出品を後に
+  const bonus = (lr.right_before || isRighted(d)) ? 1 : (lr.demoted ? -1 : 0);
+  return [t < 0 ? 3 : t, bonus * 10 + ((r && r.similarity) || 0)];
 }
 function shippingNote(d) {
   if (d.shipping == null) return '';
@@ -641,7 +721,7 @@ function cardHtml(d) {
   const reg = d.free_info && d.free_info.registered ? d.free_info.registered : null;
   const outImg = d.image_url ? `<img class="cmp-img" src="${esc(d.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="cmp-img noimg">🏷️</div>';
   const media = !reg ? `<a class="card-media" href="${esc(d.url)}" target="_blank" rel="noopener">${outImg}<span class="media-src">${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}</span></a>` : `<div class="cmp-pair">
-      <figure class="cmp-fig">${reg && reg.photo ? `<img class="cmp-img" src="/api/models/photo/${encodeURIComponent(reg.photo)}" alt="登録した写真" loading="lazy">` : '<div class="cmp-img noimg">📷</div>'}<figcaption>登録した写真</figcaption></figure>
+      <figure class="cmp-fig">${reg && reg.photo ? `<img class="cmp-img" src="/api/models/photo/${encodeURIComponent(reg.photo)}" alt="登録した写真" loading="lazy">` : '<div class="cmp-img noimg">📷</div>'}<figcaption>${reg && String(reg.photo || '').startsWith('L') ? '「正しい」にした写真' : '登録した写真'}</figcaption></figure>
       <a class="cmp-fig" href="${esc(d.url)}" target="_blank" rel="noopener">${outImg}<figcaption>${SOURCE_ICONS[d.source] || ''} ${esc(srcLabel)}の出品</figcaption></a>
     </div>`;
   const modelLabel = cardModelLabel(d);
@@ -650,7 +730,7 @@ function cardHtml(d) {
     ${modelLabel ? `<div class="card-model" title="${esc(modelLabel)}">${esc(modelLabel)}</div>` : ''}
     ${media}
     <div class="card-body">
-      ${reg ? `<button type="button" class="mark-btn reject-btn" data-reject="${esc(d.url)}" title="このモデルではない。押すとこの画面から消え、次のリサーチからも出しません">✕ 違う</button>` : ''}
+      ${reg ? judgeHtml(d, reg) : ''}
       <div class="profit-box tier-${tier}">
         <div class="profit-label">見込み利益</div>
         <div class="profit-value">+${yen(d.estimated_profit)}</div>
@@ -669,6 +749,7 @@ function cardHtml(d) {
         ${d.condition_label && d.condition_label !== '状態不明' && !d.photo_condition ? `<span class="badge b-cond">${esc(d.condition_label)}</span>` : ''}
         ${regBadge(d)}
       </div>
+      ${reg ? learnNoteHtml(d, reg) : ''}
       ${reg ? `<div class="cmp-reason mr-tier-${esc(reg.tier || '')}">${esc(reg.tier ? tierReason(reg) : `写真の似ている度 ${Math.round((reg.similarity || 0) * 100)}%（${reg.level === 'weak' ? '似ている・要確認' : '一致'}）`)}</div>${capLine(reg, d)}` : ''}
       ${regInfoHtml(d)}
       ${photoConditionHtml(d)}
@@ -684,6 +765,34 @@ function cardHtml(d) {
       <a class="card-btn" href="${esc(d.url)}" target="_blank" rel="noopener">商品を見る →</a>
     </div>
   </article>`;
+}
+
+// 「✓ 正しい」「✕ 違う」（違うは、何が違ったかを任意で書いてから送る）
+function judgeHtml(d, reg) {
+  const u = esc(d.url);
+  if (WRONG_OPEN[d.url] !== undefined) {
+    return `<div class="wrong-box">
+      <label class="wrong-label" for="wr-${u}">何が違いましたか？<small>（書かなくても送れます）</small></label>
+      <textarea class="text-in wrong-text" id="wr-${u}" data-wrong-text="${u}" rows="2" maxlength="200" placeholder="例：ベストだった／丈が長いコート／キッズ用">${esc(WRONG_OPEN[d.url])}</textarea>
+      <div class="mark-btns"><button type="button" class="mark-btn reject-btn" data-wrong-send="${u}">✕ 違うとして送る</button>
+        <button type="button" class="mark-btn" data-wrong-cancel="${u}">やめる</button></div>
+      <div class="wrong-hint">書いた理由から、外す言葉や見分けるポイントを覚えて、次のリサーチで使います。</div>
+    </div>`;
+  }
+  const right = isRighted(d);
+  return `<div class="mark-btns judge-btns">
+    <button type="button" class="mark-btn right-btn ${right ? 'on' : ''}" data-right="${u}" title="このモデルで合っている。写真をお手本として覚え、似ている出品を上に出します${reg.excluded ? '（この外し方は次から使いません）' : ''}">${right ? '✓ 正しい（記録済み）' : '✓ 正しい'}</button>
+    <button type="button" class="mark-btn reject-btn" data-reject="${u}" title="このモデルではない。何が違ったかを書けます（空でもOK）。この画面から消え、次のリサーチからも出しません">✕ 違う</button>
+  </div>`;
+}
+// 学習・種類・形の印（除外した理由・順位を下げた理由・前に「正しい」にした出品）
+function learnNoteHtml(d, reg) {
+  const out = [];
+  if (reg.excluded && !isRighted(d)) out.push(`<div class="learn-note ex">🚫 除外：${esc(reg.excluded.reason)}</div>`);
+  const lr = reg.learn || {};
+  if (lr.right_before) out.push('<div class="learn-note ok">✓ 前に「正しい」にした商品です</div>');
+  if (lr.demoted) out.push(`<div class="learn-note down">⚠ 順位を下げました：${esc(lr.note || '「違う」にした商品に似ています')}</div>`);
+  return out.join('');
 }
 
 // 一致の強さのバッジ

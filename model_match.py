@@ -368,6 +368,13 @@ def update_entry(entry_id: str, fields: dict) -> dict:
             e["price"] = _price(fields["price"])
         if "enabled" in fields:
             e["enabled"] = bool(fields["enabled"])
+        if "shape" in fields:
+            import model_learn
+            sh = model_learn.clean_shape(fields.get("shape"))
+            if sh:
+                e["shape"] = sh
+            else:
+                e.pop("shape", None)
         _set_lists(e, fields)
         e["updated_at"] = _now()
         save(data)
@@ -469,23 +476,41 @@ def _public(e: dict) -> dict:
             "photos": [p["file"] for p in e.get("photos", [])]}
 
 
+def _shape_public(e: dict) -> dict:
+    import model_learn
+    sh = model_learn.shape_of(e)
+    return {"user": dict(e.get("shape") or {}), "use": {k: sh[k] for k in model_learn.SHAPE_FIELDS},
+            "src": sh["src"], "text": model_learn.shape_text(sh)}
+
+
 def view() -> dict:
+    import local_inspector
+    import model_learn
     data = load()
-    fb = _fb_load()
+    fb = model_learn.load()
     return {"available": available(), "max_photos": MAX_PHOTOS,
             "strong": DEFAULTS["model_match_strong"], "weak": DEFAULTS["model_match_weak"],
+            "ai_installed": local_inspector.installed(),
+            "shape_labels": {k: v for k, v in model_learn.SHAPE_FIELDS.items()},
             "entries": [_with_feedback(_public(e), e, fb) for e in data["entries"]]}
 
 
 def _with_feedback(pub: dict, e: dict, fb: dict) -> dict:
-    items = [x for x in fb["items"] if x["model_id"] == e["id"]]
+    import model_learn
+    items = [x for x in fb["items"] if x["model_id"] == e["id"] and x.get("kind", "wrong") == "wrong"]
     pub["rejected"] = len(items)
     pub["exclude_suggest"] = exclude_suggestions(e, items)
+    pub["learn"] = model_learn.public(e, fb)
+    pub["shape"] = _shape_public(e)
     return pub
 
 
 def photo_path(file: str) -> str | None:
     name = os.path.basename(file or "")
+    if name.startswith("L"):
+        # 「正しい」「違う」で覚えた例の写真（model_learn_photos/。結果カードの比べる写真にも使う）
+        import model_learn
+        return model_learn.learn_photo_path(name)
     if not re.fullmatch(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg", name):
         return None
     path = os.path.join(PHOTO_DIR, name)
@@ -872,6 +897,16 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     my_list.register_aliases([g["alias"] for g in groups])
     for g in groups:
         free_research.ensure_aliases(g["brand"])
+    # 種類・形が名前から分からないモデルは、登録写真から1回だけ推定しておく（Mac内AI がある Mac だけ・保存して使い回す）
+    import model_learn
+    model_learn.reset_stats()
+    if settings.get("model_shape_image_check", True):
+        try:
+            model_learn.ensure_photo_shapes(entries)
+            entries = select_entries(req.get("model_ids") or None)
+            groups = _groups(entries)
+        except Exception as ex:
+            print(f"  [種類・形] 写真からの推定を飛ばしました（{type(ex).__name__}）")
 
     print("=" * 50)
     print(f"登録モデルでリサーチ開始: モデル {len(entries)}件（{'・'.join(e['name'] for e in entries[:6])}"
@@ -919,6 +954,12 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
         print(f"\n[登録モデル統計] 所要 {stats['seconds'] / 60:.1f}分 / 取得 {stats['searched']}件 → タイトルの条件に合う {stats['titled']}件 → "
               f"写真を照合 {stats['compared']}件（新しく取得 {stats['downloaded']}枚・保存済み {stats['cached']}枚・写真なし {stats['noimg']}件）→ "
               f"一致 {stats['strong']}件・似ている（要確認） {stats['weak']}件")
+        try:
+            import model_learn
+            print(model_learn.summary_line())
+            stats["learn"] = dict(model_learn.stats)
+        except Exception:
+            pass
         if stats.get("tier_A") or stats.get("tier_B") or stats.get("tier_C"):
             print(f"[検索ワード・型番で探した結果（画面と同じ数）] 上限内: A 型番一致 {stats.get('tier_A', 0)}件・B モデル名一致 {stats.get('tier_B', 0)}件・"
                   f"C 写真だけ似ている {stats.get('tier_C', 0)}件 / 上限を超えている {stats.get('over_cap', 0)}件")
@@ -938,11 +979,16 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
     min_profit = settings["min_profit_yen"]
     per_source = settings["search_items_per_source"]
 
-    # 登録写真の特徴量
+    # 登録写真の特徴量（＋「正しい」にした出品の写真。「違う」の写真は順位を下げるのに使う）
+    import model_learn
     refs = []   # (モデル, 写真ファイル, ベクトル)
+    wrong_refs = []   # (モデル, 写真ファイル, ベクトル)
     for e in entries:
         for file, v in _entry_vectors(e):
             refs.append((e, file, v))
+        rr, wr = model_learn.example_vectors(e["id"])
+        refs += [(e, file, v) for file, v in rr]
+        wrong_refs += [(e, file, v) for file, v, _r in wr]
     label = f"{brand} {query}".strip()
     print(f"\n■ [{label}] 登録モデル {len(entries)}件（{'・'.join(e['name'] + ' ¥' + format(e['price'], ',') for e in entries)}）")
     if not refs:
@@ -1001,6 +1047,7 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
     stats["compared"] += len(vectors)
     deals: list[Deal] = []
     n_strong = n_weak = 0
+    rejected_by: dict[str, set] = {}
     for it in kept:
         v = vectors.get(it.url)
         if v is None:
@@ -1012,6 +1059,9 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
                 best_sim, best_e, best_file = s, e, file
         if best_e is None or best_sim < weak:
             continue
+        if it.url in rejected_by.setdefault(best_e["id"], model_learn.rejected_urls(best_e["id"])):
+            continue      # 「違う」を押した出品は出さない
+        sim_wrong = max((similarity(v, rv) for e2, _f, rv in wrong_refs if e2["id"] == best_e["id"]), default=-1.0)
         level = "strong" if best_sim >= strong else "weak"
         market = MarketPrice(keyword=f"{brand} {best_e['name']}", avg_price=best_e["price"],
                              median_price=best_e["price"], min_price=best_e["price"], max_price=best_e["price"],
@@ -1036,12 +1086,29 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
                            "similarity": round(best_sim, 3), "level": level, "photo": best_file,
                            "zozo_url": zozoused_url(main_word(best_e)), "zozo_word": main_word(best_e)},
         }
+        if sim_wrong >= weak and sim_wrong > best_sim:
+            deal.free_info["registered"]["learn"] = {
+                "demoted": True, "note": f"「違う」にした商品の写真のほうに似ています（似ている度 {sim_wrong:.2f}）"}
+            model_learn.stats["demoted"] += 1
         deals.append(deal)
         if live:
             live.deal(deal)
+    # 覚えた除外ワード・種類・形（文章 → 画像）。外したものは消さずに excluded の印
+    for e in entries:
+        mine = [d for d in deals if d.free_info["registered"]["id"] == e["id"]]
+        if not mine:
+            continue
+        try:
+            model_learn.apply(e, mine, {}, settings,
+                              step=(lambda text: progress(index, total, text, n_search, n_search)) if progress else None,
+                              should_stop=should_stop)
+        except Exception as ex:
+            print(f"  [種類・形と学習] 当てはめでエラー（飛ばして続けます）: {type(ex).__name__}: {ex}")
+    _touch_live(live)
     stats["strong"] += n_strong
     stats["weak"] += n_weak
-    deals.sort(key=lambda d: d.estimated_profit, reverse=True)
+    deals.sort(key=lambda d: (bool(d.free_info["registered"].get("excluded")),
+                              bool((d.free_info["registered"].get("learn") or {}).get("demoted")), -d.estimated_profit))
     print(f"  写真が一致 {n_strong}件・似ている（要確認） {n_weak}件（利益の条件に合うもの）")
     print(f"  --> {len(deals)} 件の案件 [登録モデル]")
     return deals
@@ -1215,11 +1282,21 @@ def tier_counts(deals: list) -> dict:
         t = r.get("tier")
         if not t:
             continue
+        if r.get("excluded"):
+            out["excluded"] = out.get("excluded", 0) + 1
+            continue
         if r.get("over_cap"):
             out["over"] += 1
         elif t in out:
             out[t] += 1
     return out
+
+
+def _touch_live(live) -> None:
+    """途中経過の案件に印（除外・順位を下げる）を書いたあと、画面の途中経過を作り直させる"""
+    if live is not None and hasattr(live, "lock") and hasattr(live, "version"):
+        with live.lock:
+            live.version += 1
 
 
 def is_words_deal(d) -> bool:
@@ -1366,9 +1443,12 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     ship_map = fill_shipping(kept, cap, page, should_stop)
 
     # 4) 写真の似ている度（足切りにはしない。B・C の並び順と C の判定に使う）
+    #    「正しい」の写真（right_refs）も登録写真と同じように使い、「違う」の写真（wrong_refs）のほうが似ていれば順位を下げる
+    import model_learn
     refs = [(file, v) for file, v in _entry_vectors(e)]
+    right_refs, wrong_refs = model_learn.example_vectors(e["id"])
     vectors = {}
-    if refs:
+    if refs or right_refs:
         def on_step(done, n):
             if progress:
                 progress(index, total, f"{label}：写真を比べています（{done}/{n}）", n_search, n_search)
@@ -1381,12 +1461,20 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     for it in kept:
         inf = info[it.url]
         best_sim, best_file = -1.0, (refs[0][0] if refs else "")
+        sim_right = sim_wrong = -1.0
+        wrong_file = ""
         v = vectors.get(it.url)
         if v is not None:
             for file, rv in refs:
                 s = similarity(v, rv)
                 if s > best_sim:
                     best_sim, best_file = s, file
+            sim_right, right_file = model_learn.best_of(v, right_refs)
+            sim_wrong, wrong_file = model_learn.best_of(v, wrong_refs)
+            if sim_right > best_sim:
+                # 「正しい」にした出品の写真のほうが似ている → その似ている度で並べる（写真だけで C にも入る）
+                best_sim, best_file = sim_right, right_file
+                model_learn.stats["right_boost"] += 1
         tier = inf["tier"]
         if not tier:
             if best_sim < weak:
@@ -1428,11 +1516,36 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                            "found_by": found_by.get(it.url, ""),
                            "zozo_url": zozoused_url(main_word(e)), "zozo_word": main_word(e),
                            "market": market_info, "cap": cap, "buy_total": total_buy, "buy_shipping": buy_ship,
-                           "shipping_note": ship_note, "shipping_known": ship_known, "auction": auction, "bid_cap": bid_cap, "over_cap": over},
+                           "shipping_note": ship_note, "shipping_known": ship_known, "auction": auction, "bid_cap": bid_cap, "over_cap": over,
+                           "sim_right": round(sim_right, 3) if sim_right >= 0 else None},
         }
+        if sim_wrong >= weak and sim_wrong > best_sim:
+            # 「違う」にした出品の写真のほうが、登録写真・「正しい」の写真より似ている → 消さずに順位を下げる
+            deal.free_info["registered"]["learn"] = {
+                "demoted": True, "note": f"「違う」にした商品の写真のほうに似ています（似ている度 {sim_wrong:.2f}）",
+                "wrong_photo": wrong_file}
+            model_learn.stats["demoted"] += 1
         deals.append(deal)
         if live:
             live.deal(deal)
+    # 5) 覚えた除外ワード・種類・形（文章 → 画像）。外したものは消さずに excluded の印（結果の一番下「除外した商品」）
+    try:
+        model_learn.apply(e, deals, descs, settings,
+                          step=(lambda text: progress(index, total, text, n_search, n_search)) if progress else None,
+                          should_stop=should_stop)
+    except Exception as ex:
+        print(f"  [種類・形と学習] 当てはめでエラー（飛ばして続けます）: {type(ex).__name__}: {ex}")
+    for deal in deals:
+        r = deal.free_info["registered"]
+        if r.get("excluded"):
+            if not r["over_cap"]:
+                counts[r["tier"]] -= 1
+            else:
+                n_over -= 1
+    _touch_live(live)
+    n_ex = sum(1 for d in deals if d.free_info["registered"].get("excluded"))
+    if n_ex:
+        print(f"  除外した商品（種類・形・覚えた除外ワード） {n_ex}件（結果の一番下に理由つきで残します）")
     for k in counts:
         stats[f"tier_{k}"] += counts[k]
     stats["over_cap"] = stats.get("over_cap", 0) + n_over
@@ -1440,9 +1553,10 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     def order(d):
         r = d.free_info["registered"]
         end = d.item.end_time or 10**12
-        # 段階 → 定額（似ている度の高い順・安い順）→ オークション（終わるのが早い順）
-        return ("ABC".index(r["tier"]), r["auction"], end if r["auction"] else 0,
-                -(r["similarity"] or 0), r["buy_total"])
+        lr = r.get("learn") or {}
+        # 除外した商品は最後 → 段階 → 前に「正しい」にした出品が先・「違う」に似ているものは後 → 定額（似ている度の高い順・安い順）→ オークション（終わるのが早い順）
+        return (bool(r.get("excluded")), "ABC".index(r["tier"]), 0 if lr.get("right_before") else (2 if lr.get("demoted") else 1),
+                r["auction"], end if r["auction"] else 0, -(r["similarity"] or 0), r["buy_total"])
     deals.sort(key=order)
     print(f"  上限内: A 型番一致 {counts['A']}件・B モデル名一致 {counts['B']}件・C 写真だけ似ている {counts['C']}件"
           f" / 上限を超えている {n_over}件")
@@ -1491,34 +1605,19 @@ def _fb_save(data: dict) -> None:
 
 
 def add_feedback(fields: dict) -> dict:
-    """「違う」を押した出品を記録する（同じモデル・同じURLは1件）"""
-    with _lock:
-        reg = load()
-        e = _find(reg, str(fields.get("model_id") or ""))
-        url = str(fields.get("url") or "").strip()
-        if not re.match(r"^https?://", url) or len(url) > 500:
-            raise ValueError("出品のURLが分かりません")
-        data = _fb_load()
-        if not any(x["model_id"] == e["id"] and x["url"] == url for x in data["items"]):
-            data["items"].append({
-                "model_id": e["id"], "model": f"{e['brand']} {e['name']}",
-                "url": url, "title": str(fields.get("title") or "")[:200], "source": str(fields.get("source") or "")[:40],
-                "date": _now(), "tier": str(fields.get("tier") or "")[:2], "matched": str(fields.get("matched") or "")[:60],
-                "found_by": str(fields.get("found_by") or "")[:60]})
-            _fb_save(data)
-        return feedback_summary(e["id"])
+    """「正しい」「違う」を記録する（model_learn.add。2026-12-04 から理由・写真も覚える）"""
+    import model_learn
+    return model_learn.add(fields)
 
 
 def remove_feedback(model_id: str, url: str) -> dict:
-    with _lock:
-        data = _fb_load()
-        data["items"] = [x for x in data["items"] if not (x["model_id"] == model_id and x["url"] == url)]
-        _fb_save(data)
-        return feedback_summary(model_id)
+    import model_learn
+    return model_learn.remove(model_id, url)
 
 
 def rejected_urls(model_id: str) -> set[str]:
-    return {x["url"] for x in _fb_load()["items"] if x["model_id"] == model_id}
+    """「違う」を押した出品（「正しい」は含まない）"""
+    return {x["url"] for x in _fb_load()["items"] if x["model_id"] == model_id and x.get("kind", "wrong") == "wrong"}
 
 
 def _fb_tokens(title: str) -> set[str]:
@@ -1539,7 +1638,7 @@ def exclude_suggestions(e: dict, items: list[dict] | None = None) -> list[dict]:
     import free_research
     import model_extractor
     if items is None:
-        items = [x for x in _fb_load()["items"] if x["model_id"] == e["id"]]
+        items = [x for x in _fb_load()["items"] if x["model_id"] == e["id"] and x.get("kind", "wrong") == "wrong"]
     if len(items) < 2:
         return []
     known = {_squash(w) for w in _FB_STOP}
@@ -1561,10 +1660,8 @@ def exclude_suggestions(e: dict, items: list[dict] | None = None) -> list[dict]:
 
 
 def feedback_summary(model_id: str) -> dict:
-    data = _fb_load()
-    items = [x for x in data["items"] if x["model_id"] == model_id]
-    e = next((x for x in load()["entries"] if x["id"] == model_id), None)
-    return {"model_id": model_id, "count": len(items), "suggest": exclude_suggestions(e, items) if e else []}
+    import model_learn
+    return model_learn.summary(model_id)
 
 
 # ── メルカリの売り切れ写真から登録写真を足す（売り切れ一覧のサムネイルを並べて選ぶ）──────────────

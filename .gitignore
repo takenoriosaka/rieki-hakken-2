@@ -62,3 +62,6 @@ model_feedback.json.*
 # 前回取り込んだ shared_models/models.json（配布する登録モデル。こちらは git 管理）の印
 .shared_models.sha256
 shared_models/models.json.tmp
+model_feedback.json.*
+# 「正しい」「違う」で覚えた出品の写真（model_learn.py。人ごと・コミットしない）
+model_learn_photos/

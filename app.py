@@ -1339,7 +1339,8 @@ def api_models_toggle():
 
 @app.post("/api/models/feedback")
 def api_models_feedback():
-    """結果の「違う」: {model_id, url, title, source, tier, matched, found_by}。undo: true で取り消し"""
+    """結果の「正しい」「違う」: {kind: right|wrong, model_id, url, title, source, tier, matched, found_by, image_url, reason,
+    excluded_by, excluded_text}。undo: true で取り消し。記録・学習は model_learn（model_feedback.json。この Mac だけ）"""
     b = request.get_json(silent=True) or {}
     try:
         if b.get("undo"):
@@ -1351,6 +1352,31 @@ def api_models_feedback():
     except KeyError as ex:
         return _list_err(ex, 404)
     return _model_ok({"feedback": fb})
+
+
+@app.post("/api/models/<entry_id>/learn/delete")
+def api_models_learn_delete(entry_id):
+    """覚えた内容を1件消す: {kind: word|point|allow|example, value}"""
+    import model_learn
+    b = request.get_json(silent=True) or {}
+    try:
+        model_learn.delete_rule(entry_id, str(b.get("kind") or ""), str(b.get("value") or ""))
+    except ValueError as ex:
+        return _list_err(ex)
+    return _model_ok()
+
+
+@app.post("/api/models/<entry_id>/shape/guess")
+def api_models_shape_guess(entry_id):
+    """登録写真から種類・形を推定する（Mac内AI。無ければエラーの文を返す）"""
+    import model_learn
+    try:
+        sh = model_learn.guess_shape(entry_id)
+    except ValueError as ex:
+        return _list_err(ex)
+    except KeyError as ex:
+        return _list_err(ex, 404)
+    return _model_ok({"guess": sh, "text": model_learn.shape_text(sh)})
 
 
 @app.get("/api/models/<entry_id>/sold_photos")
