@@ -865,7 +865,27 @@ class Term(str):
         return obj
 
 
-_TERM_TRIM = " \t「」『』【】［］()（）[]〈〉《》\"'“”‘’、。,:：;；!！?？/／"
+_TERM_TRIM = " \t\"'“”‘’、。,:：;；!！?？/／"
+_TERM_PAIRS = {"「": "」", "『": "』", "【": "】", "［": "］", "(": ")", "（": "）", "[": "]", "〈": "〉", "《": "》"}
+
+
+def _term_disp(part: str) -> str:
+    """表示用の形: 前後の記号と、対になっていない／全体を囲むカッコだけ除く（トレンチコート(ライナー付き) はそのまま）"""
+    t = part.strip(_TERM_TRIM)
+    for _ in range(4):
+        before = t
+        if t[:1] in _TERM_PAIRS and t.endswith(_TERM_PAIRS[t[:1]]) and len(t) > 2:
+            t = t[1:-1]                                       # 【ロングブーツ】 → ロングブーツ
+        elif t[:1] in _TERM_PAIRS and _TERM_PAIRS[t[:1]] not in t:
+            t = t[1:]                                         # 対になっていない開きカッコ
+        elif t[-1:] in _TERM_PAIRS.values():
+            op = next(k for k, v in _TERM_PAIRS.items() if v == t[-1])
+            if op not in t:
+                t = t[:-1]                                    # 対になっていない閉じカッコ
+        t = t.strip(_TERM_TRIM)
+        if t == before:
+            break
+    return t or part
 
 
 def term_display(t) -> str:
@@ -894,7 +914,7 @@ def name_terms(e: dict, brand: str) -> list[str]:
                     or match_number(part, num_pats) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):
                 continue
             if sq not in out:
-                out.append(Term(sq, part.strip(_TERM_TRIM) or part))
+                out.append(Term(sq, _term_disp(part)))
     return out
 
 

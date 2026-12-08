@@ -26,6 +26,11 @@ def test_keys_unchanged_and_display_kept():
     assert [mm.term_display(x) for x in t] == ["ロングブーツ", "ライダース", "ステンカラーコート"]
 
 
+def test_inner_brackets_kept():
+    t = terms("バーバリー", ["バーバリー トレンチコート(ライナー付き)", "バーバリー （ロング"])
+    assert [mm.term_display(x) for x in t] == ["トレンチコート(ライナー付き)", "ロング"], [mm.term_display(x) for x in t]
+
+
 def test_match_name_returns_display_and_stays_tolerant():
     t = terms("ポールスミス", ["ポールスミス レザージャケット"])
     assert mm.match_name("ポールスミス レザー ジャケット 黒", t) == "レザージャケット"
