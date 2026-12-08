@@ -36,13 +36,23 @@ SHARED_PHOTOS = os.path.join(SHARED_DIR, "photos")
 STAMP_PATH = os.path.join(BASE_DIR, ".shared_models.sha256")
 FRIEND_MARK = os.path.join(BASE_DIR, ".rieki_friend_mode")
 # 取り込み方の版。上げると models.json が同じでも次の起動で1回確認し直す（2 = 取り込み済みのモデルにもカテゴリーを補う）
-SYNC_VERSION = "2"
+SYNC_VERSION = "3"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08）
 _ID_RE = re.compile(r"[0-9a-f]{10}")
 _FILE_RE = re.compile(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg")
 
 
 def _str(v, limit: int = 80) -> str:
     return str(v or "").strip()[:limit]
+
+
+def _merge(words: list[str], numbers: list[str]) -> list[str]:
+    """検索ワードの後ろに型番を足す（同じ言葉は1つ。順番は保つ）"""
+    out, seen = [], set()
+    for w in words + numbers:
+        if w.lower() not in seen:
+            seen.add(w.lower())
+            out.append(w)
+    return out
 
 
 def _clean(se: dict) -> dict | None:
@@ -64,10 +74,12 @@ def _clean(se: dict) -> dict | None:
     if not photos:
         return None
     e = {"id": se["id"], "brand": brand, "name": name, "query": _str(se.get("query")), "price": price}
-    for key in ("words", "numbers", "exclude"):
-        v = [_str(x, 40) for x in (se.get(key) or []) if _str(x, 40)][:30]
-        if v:
-            e[key] = v
+    # 検索ワード。古い配布の 型番（numbers）は検索ワードの後ろに足し、除外ワード（exclude）は使わない（2026-12-08）
+    words = [_str(x, 40) for x in (se.get("words") or []) if _str(x, 40)]
+    numbers = [_str(x, 40) for x in (se.get("numbers") or []) if _str(x, 40)]
+    v = _merge(words, numbers)[:30]
+    if v:
+        e["words"] = v
     try:
         import categories
         c = categories.clean(se.get("category"))
@@ -183,7 +195,7 @@ def import_shared(force: bool = False) -> dict | None:
                     f.write(b)
             entry = {k: e[k] for k in ("id", "brand", "name", "query", "price")}
             entry["enabled"] = False
-            for key in ("words", "numbers", "exclude", "category"):
+            for key in ("words", "category"):
                 if key in e:
                     entry[key] = e[key]
             entry["photos"] = e["photos"]

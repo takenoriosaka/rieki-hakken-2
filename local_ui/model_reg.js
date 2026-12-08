@@ -30,7 +30,7 @@ function mrBuyRatio() {
 function mrSetBuyRatio(v) {
   try { localStorage.setItem('rieki-mr-buy-ratio-v2', String(v)); } catch (e) { /* 保存できない環境 */ }
 }
-function mrUsesWords(e) { return !!((e.words || []).length || (e.numbers || []).length); }
+function mrUsesWords(e) { return !!(e.words || []).length; }
 function mrEntries() { return (MR && MR.entries) || []; }
 function mrPhotoUrl(file) { return `/api/models/photo/${encodeURIComponent(file)}`; }
 
@@ -109,7 +109,7 @@ async function mrAdd() {
   if (!mr.files.length && !picked.length) { mrMsg('写真を1枚以上選んでください', false); return; }
   const fd = new FormData();
   fd.append('brand', brand); fd.append('name', name); fd.append('query', $('mrQuery').value.trim()); fd.append('price', price);
-  fd.append('words', $('mrWords').value); fd.append('numbers', $('mrNumbers').value); fd.append('exclude', $('mrExclude').value);
+  fd.append('words', $('mrWords').value);
   mr.files.forEach(f => fd.append('photos', f, f.name || 'photo'));
   picked.forEach(u => fd.append('photo_urls', u));
   mr.busy = true; $('mrAddBtn').disabled = true;
@@ -121,7 +121,7 @@ async function mrAdd() {
   mrRenderPreviews(); mrRenderPicks();
   $('mrUrl').value = ''; mrUrlMsg('', true);
   $('mrName').value = ''; $('mrPrice').value = '';   // 同じブランド・同じ検索の言葉で続けて登録しやすいように、その2つは残す
-  $('mrWords').value = ''; $('mrNumbers').value = ''; $('mrExclude').value = '';
+  $('mrWords').value = '';
   mrMsg(`「${name}」を登録しました`, true);
   mrRender();
   $('mrName').focus();
@@ -138,12 +138,8 @@ function mrRowHtml(e) {
         <input type="text" class="text-in" id="mrEditName" value="${esc(e.name)}" placeholder="モデル名" aria-label="モデル名">
         <input type="text" class="text-in" id="mrEditQuery" value="${esc(e.query)}" placeholder="検索する言葉（空欄ならブランド名だけ）" aria-label="検索する言葉">
         <input type="number" class="text-in" id="mrEditPrice" value="${esc(e.price)}" min="500" step="500" placeholder="相場（円）" aria-label="相場（円）">
-        <div class="mr-field-wide"><label class="field-label" for="mrEditWords">検索ワード <small>「、」か改行で区切る</small></label>
+        <div class="mr-field-wide"><label class="field-label" for="mrEditWords">検索ワード <small>「、」か改行で区切る。型番もここに入れてください</small></label>
           <textarea class="text-in mr-area" id="mrEditWords" rows="2">${esc((e.words || []).join('、'))}</textarea></div>
-        <div class="mr-field-wide"><label class="field-label" for="mrEditNumbers">型番（年式違いもまとめて）</label>
-          <textarea class="text-in mr-area" id="mrEditNumbers" rows="2">${esc((e.numbers || []).join('、'))}</textarea></div>
-        <div class="mr-field-wide"><label class="field-label" for="mrEditExclude">除外ワード <small>空欄でOK</small></label>
-          <input type="text" class="text-in" id="mrEditExclude" value="${esc((e.exclude || []).join('、'))}"></div>
         <div class="mr-field-wide"><div class="field-label">カテゴリー <small>メルカリのカテゴリー（性別 &gt; 大分類 &gt; 小分類）。カテゴリーが違う出品を「除外した商品」に入れ、相場の計算からも外します（型番一致は外しません）。種類・袖・丈もここから自動で決めます（保存後に反映）</small></div>
           ${mrCatSelects(mrCatInit(e))}</div>
         <div class="mr-field-wide"><div class="field-label">種類・形 <small>違う種類（ジャケットを探しているのにベスト など）を外すのに使います。「おまかせ」は名前や写真から自動で決めます</small></div>
@@ -163,9 +159,8 @@ function mrRowHtml(e) {
     main = `<div class="mr-brand">${esc(e.brand)}</div>
       <div class="mr-title">${esc(e.name)}</div>
       <div class="mr-meta">相場 <b>${yen(e.price)}</b>　／　${mrUsesWords(e)
-        ? `検索ワード：「${esc((e.words || []).join('」「') || '（なし）')}」${(e.exclude || []).length ? `　／　除外：${esc(e.exclude.join('、'))}` : ''}`
+        ? `検索ワード：「${esc((e.words || []).join('」「') || '（なし）')}」`
         : `検索：「${esc([e.brand, e.query].filter(Boolean).join(' '))}」`}　／　写真 ${e.photos.length}枚</div>
-      ${(e.numbers || []).length ? `<div class="mr-meta" title="年の数字が違う型番も同じモデルとして見つけます">型番（${e.numbers.length}個）：${esc(e.numbers.join('、'))}</div>` : ''}
       <div class="mr-meta" title="カテゴリーが違う出品を外すのに使います（✏️ 編集で変えられます）">カテゴリー：${e.category && e.category.text ? esc(e.category.text) : '<span class="hint">未設定（✏️ 編集で選べます）</span>'}</div>
       ${e.shape && e.shape.text ? `<div class="mr-meta" title="違う種類・形の出品を外すのに使います（✏️ 編集で変えられます）">種類・形：${esc(e.shape.text)}${mrShapeSrc(e)}</div>` : ''}
       ${e.rejected ? `<div class="mr-meta">「違う」を押した出品 <b>${e.rejected}</b>件（次から出しません）</div>` : ''}
@@ -336,8 +331,8 @@ async function mrAddSold(id) {
 async function mrAddExclude(id, word) {
   const e = mrEntries().find(x => x.id === id);
   if (!e) return;
-  const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, { exclude: [...(e.exclude || []), word] });
-  mrMsg(d.ok ? `除外ワードに「${word}」を足しました` : (d.error || '足せませんでした'), !!d.ok);
+  const d = await mrApi('POST', `/api/models/${encodeURIComponent(id)}/learn/add`, { word });
+  mrMsg(d.ok ? `覚えた除外ワードに「${word}」を足しました` : (d.error || '足せませんでした'), !!d.ok);
   mrRender();
 }
 
@@ -405,7 +400,7 @@ function mrScrollResearch() { $('mrResearch').scrollIntoView({ behavior: 'smooth
 async function mrSaveEdit(id) {
   const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, {
     brand: $('mrEditBrand').value, name: $('mrEditName').value, query: $('mrEditQuery').value, price: $('mrEditPrice').value,
-    words: $('mrEditWords').value, numbers: $('mrEditNumbers').value, exclude: $('mrEditExclude').value,
+    words: $('mrEditWords').value,
     category: mrCatValue(),
     shape: Object.fromEntries([...document.querySelectorAll('[data-mr-shape]')].map(el => [el.dataset.mrShape, el.value]).filter(([, v]) => v)) });
   if (!d.ok) { $('mrEditMsg').textContent = d.error || '保存できませんでした'; return; }

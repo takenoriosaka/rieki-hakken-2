@@ -1309,7 +1309,7 @@ def api_models_update(entry_id):
     except KeyError as ex:
         return _list_err(ex, 404)
     # オン/オフだけの変更は共有しない（人ごとの好み）
-    shared = any(k in fields for k in ("brand", "name", "query", "price", "words", "numbers", "exclude"))
+    shared = any(k in fields for k in ("brand", "name", "query", "price", "words", "numbers"))
     return _model_ok({"entry": e}, model_share.push(entry_id) if shared else "")
 
 
@@ -1368,6 +1368,18 @@ def api_models_feedback():
     except KeyError as ex:
         return _list_err(ex, 404)
     return _model_ok({"feedback": fb})
+
+
+@app.post("/api/models/<entry_id>/learn/add")
+def api_models_learn_add(entry_id):
+    """除外ワード候補の［追加］: 覚えた除外ワードに足す {word}"""
+    import model_learn
+    b = request.get_json(silent=True) or {}
+    try:
+        model_learn.add_word(entry_id, str(b.get("word") or ""))
+    except ValueError as ex:
+        return _list_err(ex)
+    return _model_ok()
 
 
 @app.post("/api/models/<entry_id>/learn/delete")

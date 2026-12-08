@@ -22,7 +22,7 @@ import model_match as mm  # noqa: E402
 from models import Deal, Item  # noqa: E402
 
 AGORDO = {"id": "56a06e1645", "brand": "タトラス", "name": "アゴルド", "query": "ダウン",
-          "words": ["タトラス アゴルド", "TATRAS AGORDO"], "numbers": ["MTK19A4148"], "photos": [],
+          "words": ["タトラス アゴルド", "TATRAS AGORDO", "MTK19A4148"], "photos": [],
           "category": {"id": "318"}}
 DRAGO = {"id": "7a2883b459", "brand": "タトラス", "name": "ダウンベスト(ドラゴ)", "query": "ダウンベスト", "photos": [],
          "category": {"id": "334"}}
@@ -164,11 +164,11 @@ def test_sold_market():
     free_research._sold_items = lambda page, q, count, hours: rows
     try:
         e = dict(AGORDO, price=50000)
-        mk = mm.sold_market(None, e, "タトラス", {}, mm.number_patterns(e["numbers"]), mm.name_terms(e, "タトラス"), [])
+        mk = mm.sold_market(None, e, "タトラス", {}, mm.number_patterns(mm.entry_numbers(e)), mm.name_terms(e, "タトラス"))
         assert mk["n"] == 5 and mk["cat_out"] == 1, mk
         e2 = dict(e)
         e2.pop("category")
-        mk2 = mm.sold_market(None, e2, "タトラス", {}, mm.number_patterns(e["numbers"]), mm.name_terms(e, "タトラス"), [])
+        mk2 = mm.sold_market(None, e2, "タトラス", {}, mm.number_patterns(mm.entry_numbers(e)), mm.name_terms(e, "タトラス"))
         assert mk2["n"] == 6 and mk2["cat_out"] == 0
     finally:
         free_research._sold_items = saved

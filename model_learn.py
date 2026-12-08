@@ -35,6 +35,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import uuid
 
 import database
@@ -218,6 +219,22 @@ def remove(model_id: str, url: str) -> dict:
     return summary(model_id)
 
 
+def add_word(model_id: str, word: str) -> dict:
+    """除外ワード候補の［追加］: 覚えた除外ワードに足す（2026-12-08 に登録の「除外ワード」の欄を無くしたため、ここに入れる）"""
+    w = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(word or ""))).strip()
+    if not w or len(w) > 40:
+        raise ValueError("足す言葉が分かりません")
+    with mm._lock:
+        data = load()
+        r = _rules(data, model_id)
+        if mm._squash(w) not in {mm._squash(x["word"]) for x in r["words"]}:
+            r["words"].append({"word": w, "from": "", "date": mm._now(), "by": "user"})
+            r["words"] = r["words"][-WORDS_MAX:]
+        r["allow"] = [a for a in r["allow"] if mm._squash(a["text"]) != mm._squash(w)]
+        save(data)
+    return summary(model_id)
+
+
 def delete_rule(model_id: str, kind: str, value: str) -> dict:
     """覚えた内容を1件消す。kind: word / point / allow / example（value = 出品URL）"""
     if kind == "example":
@@ -292,7 +309,7 @@ def _own_words(e: dict) -> set[str]:
     import free_research
     import model_extractor
     own = {mm._squash(w) for w in mm._FB_STOP}
-    for w in ([e.get("brand", ""), e.get("name", "")] + list(e.get("words") or []) + list(e.get("exclude") or [])
+    for w in ([e.get("brand", ""), e.get("name", "")] + list(e.get("words") or [])
               + free_research.brand_queries(e.get("brand", "")) + list(model_extractor.brand_aliases(e.get("brand", "")))):
         own.add(mm._squash(w))
         own.update(mm._squash(p) for p in re.split(r"\s+", mm._norm_text(w)))
@@ -304,7 +321,7 @@ def clean_words(e: dict, words: list[str], title: str, reason: str) -> list[str]
     import model_extractor
     own = _own_words(e)
     terms = mm.name_terms(e, e.get("brand", ""))
-    pats = mm.number_patterns(e.get("numbers") or [])
+    pats = mm.number_patterns(mm.entry_numbers(e))
     tq, rq = mm._squash(title), mm._squash(reason)
     own_shape = shape_of(e)["item"]
     out = []

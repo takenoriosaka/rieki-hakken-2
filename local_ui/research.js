@@ -697,7 +697,7 @@ function cardModelLabel(d) {
   const e = reg && reg.id && typeof mrEntries === 'function' ? mrEntries().find(x => x.id === reg.id) : null;
   const first = v => (Array.isArray(v) ? v : [v]).map(x => String(x || '').trim()).find(Boolean) || '';
   const brand = first([e && e.brand, d.brand]);
-  const name = first([e && e.name, e && e.query, e && first(e.words), e && first(e.numbers), reg && reg.name, d.category, d.genre]);
+  const name = first([e && e.name, e && e.query, e && first(e.words), reg && reg.name, d.category, d.genre]);
   return { brand, name: name === brand ? '' : name };
 }
 

@@ -84,9 +84,9 @@ def main() -> int:
             continue
         item = {"id": e["id"], "brand": str(e.get("brand") or ""), "name": str(e.get("name") or ""),
                 "query": str(e.get("query") or ""), "price": int(e.get("price") or 0)}
-        for key in ("words", "numbers", "exclude"):
-            if e.get(key):
-                item[key] = [str(x) for x in e[key]]
+        model_match.migrate_entry(e)     # 型番は検索ワードに入れ、除外ワードは配らない（2026-12-08）
+        if e.get("words"):
+            item["words"] = [str(x) for x in e["words"]]
         if e.get("category"):
             item["category"] = dict(e["category"])     # メルカリのカテゴリー（2026-12-04）
         item["photos"] = photos

@@ -232,7 +232,40 @@ def load() -> dict:
             data = {}
         data.setdefault("version", 1)
         data.setdefault("entries", [])
+        for e in data["entries"]:
+            migrate_entry(e)
         return data
+
+
+def merge_words(words, numbers) -> list[str]:
+    """検索ワードの後ろに型番を足す（同じ言葉は1つ。順番は保つ）"""
+    out, seen = [], set()
+    for w in list(words or []) + list(numbers or []):
+        s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(w or ""))).strip()
+        k = s.lower()
+        if s and k not in seen:
+            seen.add(k)
+            out.append(s)
+    return out
+
+
+def migrate_entry(e: dict) -> bool:
+    """昔の登録の 型番（numbers）は検索ワード（words）の後ろに足し、除外ワード（exclude）は捨てる（2026-12-08。
+    画面の欄は検索ワードだけになった。型番は検索ワードに入れてもらい、型番の形の言葉は自動で型番として照合する）。変えたら True"""
+    changed = False
+    if "numbers" in e:
+        merged = merge_words(e.get("words"), e.get("numbers"))
+        if merged:
+            e["words"] = merged
+        e.pop("numbers", None)
+        changed = True
+    if "exclude" in e:
+        e.pop("exclude", None)
+        changed = True
+    if "words" in e and not e["words"]:
+        e.pop("words", None)
+        changed = True
+    return changed
 
 
 def save(data: dict) -> None:
@@ -271,7 +304,7 @@ def _text(v, label: str, required: bool, limit: int = 60) -> str:
     return s
 
 
-_LIST_MAX = 30   # 検索ワード・型番・除外ワードはそれぞれ30個まで
+_LIST_MAX = 30   # 検索ワードは30個まで
 
 
 def _list(v, label: str, upper: bool = False, limit: int = 40) -> list[str]:
@@ -298,14 +331,19 @@ def _list(v, label: str, upper: bool = False, limit: int = 40) -> list[str]:
 
 
 def _set_lists(e: dict, fields: dict) -> None:
-    """検索ワード（words）・型番（numbers）・除外ワード（exclude）。空なら項目ごと消す（昔の登録と同じ形に戻る）"""
-    for key, label, upper in (("words", "検索ワード", False), ("numbers", "型番", True), ("exclude", "除外ワード", False)):
-        if key in fields:
-            v = _list(fields.get(key), label, upper)
-            if v:
-                e[key] = v
-            else:
-                e.pop(key, None)
+    """検索ワード（words）。空なら項目ごと消す（昔の登録と同じ形に戻る）。
+    型番（numbers）・除外ワード（exclude）の欄は 2026-12-08 に無くした。古い画面から numbers が来たら検索ワードの後ろに足し、exclude は使わない"""
+    if "words" in fields or "numbers" in fields:
+        words = _list(fields.get("words"), "検索ワード") if "words" in fields else list(e.get("words") or [])
+        v = merge_words(words, _list(fields.get("numbers"), "型番", True)) if fields.get("numbers") else words
+        if len(v) > _LIST_MAX:
+            raise ValueError(f"検索ワードは{_LIST_MAX}個までにしてください")
+        if v:
+            e["words"] = v
+        else:
+            e.pop("words", None)
+    e.pop("numbers", None)
+    e.pop("exclude", None)
 
 
 def _add_photo(entry: dict, raw: bytes) -> None:
@@ -326,7 +364,7 @@ def _add_photo(entry: dict, raw: bytes) -> None:
 
 
 def add_entry(fields: dict, photos: list[bytes]) -> dict:
-    """モデルを登録する。fields: brand / name / query / price（任意で words / numbers / exclude）。photos: 写真のバイト列（1枚以上）"""
+    """モデルを登録する。fields: brand / name / query / price（任意で words = 検索ワード。型番も検索ワードに入れる）。photos: 写真のバイト列（1枚以上）"""
     if not photos:
         raise ValueError("写真を1枚以上選んでください")
     entry = {
@@ -460,8 +498,7 @@ def _public(e: dict) -> dict:
     """画面に返す形（特徴量は返さない）"""
     return {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
             "price": e["price"], "enabled": bool(e.get("enabled", True)),
-            "words": list(e.get("words") or []), "numbers": list(e.get("numbers") or []),
-            "exclude": list(e.get("exclude") or []),
+            "words": list(e.get("words") or []),
             "category": _category_public(e),
             "photos": [p["file"] for p in e.get("photos", [])]}
 
@@ -723,6 +760,26 @@ def _number_core(num: str) -> str:
     return re.sub(r"[\s\-]", "", s)
 
 
+def is_number_word(w: str) -> bool:
+    """検索ワードが型番の形か（空白なし・英字と数字を両方含む・英数字とハイフンだけ・型番部分が5文字以上。例 MTK20A4148・MTKE21A4148-D）"""
+    s = _norm_text(w).strip()
+    if not s or not re.fullmatch(r"[A-Z0-9][A-Z0-9\-]*", s):
+        return False
+    if not (re.search(r"\d", s) and re.search(r"[A-Z]", s)):
+        return False
+    return len(_number_core(s)) >= 5
+
+
+def entry_numbers(e: dict) -> list[str]:
+    """モデルの型番 = 検索ワードのうち型番の形のもの（2026-12-08 から型番の欄は無く、検索ワードに入れる）"""
+    return [w for w in (e.get("words") or []) if is_number_word(w)]
+
+
+def plain_words(e: dict) -> list[str]:
+    """検索ワードのうち型番の形でないもの"""
+    return [w for w in (e.get("words") or []) if not is_number_word(w)]
+
+
 def number_patterns(numbers: list[str]) -> list[tuple[str, re.Pattern]]:
     """登録した型番 → [(型番, 正規表現)]。年式違いを同じモデルとして拾い、前後の英数字の切れ目を必ず見る
     （LTA-4148 が A4148 に一致してしまった誤りの対策: 年2桁＋季節＋番号の形全体が並んでいるときだけ一致）"""
@@ -767,7 +824,7 @@ def name_terms(e: dict, brand: str) -> list[str]:
     brand_words = {_squash(b) for b in ([brand, e.get("brand", "")] + free_research.brand_queries(brand)
                                         + list(model_extractor.brand_aliases(brand)))}
     generic = {_squash(w) for w in _GENERIC_WORDS}
-    num_pats = number_patterns(e.get("numbers") or [])
+    num_pats = number_patterns(entry_numbers(e))
     out = []
     for w in [e.get("name", "")] + list(e.get("words") or []):
         for part in re.split(r"\s+", _norm_text(w)):
@@ -818,7 +875,7 @@ _ANY_YEAR_NUMBER_RE = re.compile(r"(?<![A-Z])(?:TR)?[A-Z]{2,5}[\s\-]?\d{2}[\s\-]
 
 def other_number(text: str, e: dict, num_pats) -> str:
     """登録した型番が「年2桁＋季節＋番号」の形のとき、文の中の 同じ形の別の型番（登録した型番と合わないもの）。無ければ ''"""
-    if not any(_YEAR_NUMBER_RE.fullmatch(_number_core(n)) for n in (e.get("numbers") or [])):
+    if not any(_YEAR_NUMBER_RE.fullmatch(_number_core(n)) for n in entry_numbers(e)):
         return ""
     for m in _ANY_YEAR_NUMBER_RE.finditer(_norm_text(text)):
         if not match_number(m.group(0), num_pats):
@@ -827,13 +884,14 @@ def other_number(text: str, e: dict, num_pats) -> str:
 
 
 def _uses_words(e: dict) -> bool:
-    return bool(e.get("words") or e.get("numbers"))
+    """検索ワードがあるモデル（検索ワードで直接探し、仕入れ上限だけで判定する）"""
+    return bool(e.get("words"))
 
 
 def search_queries(e: dict) -> list[str]:
-    """検索ワード＋型番（型番は末尾の -D 等を除いた形。重複なし）"""
+    """検索ワード（型番の形の言葉は末尾の -D 等を除いた形。重複なし。型番以外の言葉を先に）"""
     out, seen = [], set()
-    for q in list(e.get("words") or []) + [_number_core(n) for n in (e.get("numbers") or [])]:
+    for q in plain_words(e) + [_number_core(n) for n in entry_numbers(e)]:
         k = _squash(q)
         if k and k not in seen:
             seen.add(k)
@@ -1133,15 +1191,15 @@ _SHIP_TABLE = "model_ship_cache"
 _SHIP_CACHE_DAYS = 14
 
 
-def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list[str], exclude: list[str]) -> dict:
-    """そのモデルのメルカリ売り切れ（ログインなし）。検索ワード（無ければ型番）で取り、
+def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list[str]) -> dict:
+    """そのモデルのメルカリ売り切れ（ログインなし）。検索ワード（型番の形の言葉を除く。それしか無ければ型番）で取り、
     型番かモデル名が合う売り切れだけで中央値を出す（色違い・年式違いも同じモデル）。
     戻り値 {median, n, queries, enough, source: "sold"/"registered"}"""
     import free_research
     count = int(settings.get("free_sold_sample_count", 120))
     hours = float(settings.get("price_cache_hours", 80))
     import categories
-    queries = list(e.get("words") or []) or [_number_core(n) for n in (e.get("numbers") or [])]
+    queries = plain_words(e) or [_number_core(n) for n in entry_numbers(e)]
     mcls = categories.of_entry(e)
     seen, prices = set(), []
     cat_out = []     # カテゴリーが違うので相場から外した売り切れ（ベスト混入で相場がずれるのを防ぐ。型番一致は外さない）
@@ -1156,7 +1214,7 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
             if not url or url in seen or not r.get("price"):
                 continue
             t = free_research._norm(title)
-            if _BAD_RE.search(t) or (exclude and has_excluded(title, exclude)):
+            if _BAD_RE.search(t):
                 continue
             by_number = match_number(title, num_pats)
             if not (by_number or match_name(title, terms)):
@@ -1347,20 +1405,18 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     ship = settings["assumed_shipping_cost"]
     per_source = settings["search_items_per_source"]
     ratio = float(settings.get("model_buy_ratio") or DEFAULT_BUY_RATIO)
-    num_pats = number_patterns(e.get("numbers") or [])
+    num_pats = number_patterns(entry_numbers(e))
     terms = name_terms(e, brand)
-    exclude = list(e.get("exclude") or [])
     queries = search_queries(e)
     label = f"{brand} {e['name']}"
     print(f"\n■ [{label}] 検索ワード・型番で探す（登録した相場 ¥{e['price']:,}）")
     print(f"  検索する言葉 {len(queries)}個: {'、'.join(queries)}")
-    print(f"  モデル名として見る言葉: {'、'.join(terms) or '（なし）'} / 型番 {len(num_pats)}個（年式違いも一致）"
-          f"{' / 除外ワード: ' + '、'.join(exclude) if exclude else ''}")
+    print(f"  モデル名として見る言葉: {'、'.join(terms) or '（なし）'} / 型番 {len(num_pats)}個（年式違いも一致）")
 
     # 0) 相場（メルカリ売れ値の中央値）と仕入れ上限
     if progress:
         progress(index, total, f"{label}：メルカリの売れ値を調べています", 0, 1)
-    mk = sold_market(page, e, brand, settings, num_pats, terms, exclude)
+    mk = sold_market(page, e, brand, settings, num_pats, terms)
     cap = int(mk["median"] * ratio)
     pct = int(round(ratio * 100))
     cat_note = f"・カテゴリー違い {mk['cat_out']}件は除く" if mk.get("cat_out") else ""
@@ -1410,15 +1466,12 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
             time.sleep(2 if key == "rakuten" else 1)
     stats["searched"] += len(items)
 
-    # 2) タイトル（偽物・箱だけ・「〜風」・除外ワードは除く）
+    # 2) タイトル（偽物・箱だけ・「〜風」は除く）
     like_re = free_research._brand_like_re(brand)
     kept = []
     for it in items:
         t = free_research._norm(it.title)
         if like_re.search(t) or _BAD_RE.search(t):
-            continue
-        if exclude and has_excluded(it.title, exclude):
-            stats["excluded"] += 1
             continue
         kept.append(it)
     rejected = rejected_urls(e["id"])
@@ -1450,9 +1503,6 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     out_items = []
     for it in kept:
         d = descs.get(it.url, "") or ""
-        if d and exclude and has_excluded(d, exclude):
-            stats["excluded"] += 1
-            continue
         if d and info[it.url]["tier"] != "A":
             tier, hit, where = classify(it.title, d, num_pats, terms)
             if tier and (tier == "A" or not info[it.url]["tier"]):
@@ -1657,7 +1707,7 @@ def _fb_tokens(title: str) -> set[str]:
 
 
 def exclude_suggestions(e: dict, items: list[dict] | None = None) -> list[dict]:
-    """「違う」の出品の2件以上に出てくる言葉のうち、検索ワード・モデル名・型番・ブランド名・除外ワードに無いもの。
+    """「違う」の出品の2件以上に出てくる言葉のうち、検索ワード・モデル名・型番・ブランド名・覚えた除外ワードに無いもの。
     [{word, count}]（多い順・10個まで）。自動では足さない（画面の［追加］で足す）"""
     import free_research
     import model_extractor
@@ -1666,12 +1716,14 @@ def exclude_suggestions(e: dict, items: list[dict] | None = None) -> list[dict]:
     if len(items) < 2:
         return []
     known = {_squash(w) for w in _FB_STOP}
-    for w in ([e.get("brand", ""), e.get("name", "")] + list(e.get("words") or []) + list(e.get("exclude") or [])
+    import model_learn
+    learned = [w["word"] for w in model_learn.rules_of(e["id"])["words"]]
+    for w in ([e.get("brand", ""), e.get("name", "")] + list(e.get("words") or []) + learned
               + free_research.brand_queries(e.get("brand", "")) + list(model_extractor.brand_aliases(e.get("brand", "")))):
         known.add(_squash(w))
         known.update(_squash(p) for p in re.split(r"\s+", _norm_text(w)))
     terms = name_terms(e, e.get("brand", ""))
-    pats = number_patterns(e.get("numbers") or [])
+    pats = number_patterns(entry_numbers(e))
     cnt: dict[str, int] = {}
     for x in items:
         for w in _fb_tokens(x.get("title", "")):
@@ -1698,8 +1750,8 @@ def sold_photos(entry_id: str, limit: int = 30) -> list[dict]:
     e = _find(load(), entry_id)
     brand = e["brand"]
     terms = name_terms(e, brand)
-    pats = number_patterns(e.get("numbers") or [])
-    queries = list(e.get("words") or []) or [f"{brand} {e['name']}"]
+    pats = number_patterns(entry_numbers(e))
+    queries = plain_words(e) or [_number_core(n) for n in entry_numbers(e)] or [f"{brand} {e['name']}"]
     database.init_db()
     free_research._cache_init()
     out, seen = [], set()

@@ -209,9 +209,8 @@ def _remote_doc(e: dict) -> bytes:
     doc = {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
            "price": e["price"], "photos": [p["file"] for p in e.get("photos", [])],
            "created_at": e.get("created_at", ""), "updated_at": e.get("updated_at", "")}
-    for k in ("words", "numbers", "exclude"):   # 検索ワード・型番・除外ワードは入っているときだけ載せる（無い登録は前と同じ内容）
-        if e.get(k):
-            doc[k] = list(e[k])
+    if e.get("words"):   # 検索ワードは入っているときだけ載せる（型番も検索ワードに入れる。除外ワードの欄は 2026-12-08 に無くした）
+        doc["words"] = list(e["words"])
     return (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
 
 
@@ -255,9 +254,9 @@ def _clean_remote(doc: dict, entry_id: str) -> dict | None:
                 "price": model_match._price(doc.get("price")),
                 "photos": photos,
                 "_has_lists": any(k in doc for k in ("words", "numbers", "exclude")),
+                # 古い版の人が書いた 型番（numbers）は _apply_remote で検索ワードの後ろに足す。除外ワード（exclude）は使わない（2026-12-08）
                 "words": model_match._list(doc.get("words"), "検索ワード"),
                 "numbers": model_match._list(doc.get("numbers"), "型番", True),
-                "exclude": model_match._list(doc.get("exclude"), "除外ワード"),
                 "created_at": str(doc.get("created_at") or "")[:19],
                 "updated_at": str(doc.get("updated_at") or "")[:19]}
     except Exception:
@@ -307,12 +306,17 @@ def _apply_remote(hub: _Hub, local: dict | None, r: dict) -> dict | None:
            "enabled": bool((local or {}).get("enabled", True)), "photos": photos,
            "created_at": r["created_at"] or (local or {}).get("created_at", ""),
            "updated_at": r["updated_at"]}
-    for k in ("words", "numbers", "exclude"):
-        if r.get(k):
-            out[k] = list(r[k])
-        elif (local or {}).get(k):
-            # 共有の側に無い項目は、この Mac の分を必ず残す（古い版のツールが型番だけ書いた共有で検索ワードが消えた対策。2026-12-01）
-            out[k] = list(local[k])
+    # 検索ワード。共有の側に無ければ、この Mac の分を必ず残す（古い版のツールが型番だけ書いた共有で検索ワードが消えた対策。2026-12-01）。
+    # 古い版の人の 型番（numbers）は検索ワードの後ろに足す（共有に検索ワードが無ければ、この Mac の型番以外の検索ワード＋共有の型番）
+    rw, rn = list(r.get("words") or []), list(r.get("numbers") or [])
+    if rw:
+        words = model_match.merge_words(rw, rn)
+    elif rn:
+        words = model_match.merge_words(model_match.plain_words(local or {}), rn)
+    else:
+        words = list((local or {}).get("words") or [])
+    if words:
+        out["words"] = words[:model_match._LIST_MAX]
     for k in ("shape", "shape_photo", "category"):
         # 種類・形（この Mac で選んだ・推定したもの）・カテゴリーは共有しない。共有の内容で上書きしても消さない（2026-12-04）
         if (local or {}).get(k):

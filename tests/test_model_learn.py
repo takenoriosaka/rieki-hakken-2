@@ -24,7 +24,7 @@ import model_match as mm  # noqa: E402
 from models import Deal, Item  # noqa: E402
 
 AGORDO = {"id": "56a06e1645", "brand": "タトラス", "name": "アゴルド", "query": "ダウン",
-          "words": ["タトラス アゴルド", "TATRAS AGORDO"], "numbers": ["MTK19A4148"], "photos": []}
+          "words": ["タトラス アゴルド", "TATRAS AGORDO", "MTK19A4148"], "photos": []}
 JACKET = {"id": "aaaaaaaaaa", "brand": "モンクレール", "name": "ダウンジャケット(ブルガリ)", "query": "ダウンジャケット", "photos": []}
 COAT = {"id": "bbbbbbbbbb", "brand": "バーバリー", "name": "トレンチコート(ロング)", "query": "トレンチコート", "photos": []}
 VEST = {"id": "cccccccccc", "brand": "タトラス", "name": "ダウンベスト(ドラゴ)", "query": "ダウンベスト", "photos": []}

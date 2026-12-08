@@ -54,25 +54,17 @@
             <div class="num-box"><input type="number" id="mrPrice" min="500" step="500" inputmode="numeric"><span>円</span></div>
           </div>
           <div class="mr-field mr-field-wide">
-            <label for="mrWords" class="field-label">検索ワード <small>この言葉でそのまま検索します（「、」か改行で区切る）</small></label>
-            <textarea id="mrWords" class="text-in mr-area" rows="2" placeholder="例：タトラス アゴルド、TATRAS AGORDO"></textarea>
-          </div>
-          <div class="mr-field mr-field-wide">
-            <label for="mrNumbers" class="field-label">型番 <small>年の数字が違う型番も同じモデルとして見つけます（空欄でOK）</small></label>
-            <textarea id="mrNumbers" class="text-in mr-area" rows="2" placeholder="例：MTK20A4148、MTKE21A4148-D"></textarea>
-          </div>
-          <div class="mr-field mr-field-wide">
-            <label for="mrExclude" class="field-label">除外ワード <small>商品名か説明文にこの言葉がある出品は出しません（空欄でOK）</small></label>
-            <input type="text" id="mrExclude" class="text-in" placeholder="例：キッズ、ベスト" autocomplete="off">
+            <label for="mrWords" class="field-label">検索ワード <small>この言葉でそのまま検索します（「、」か改行で区切る）。型番もここに入れてください（年の数字が違う型番も同じモデルとして見つけます）</small></label>
+            <textarea id="mrWords" class="text-in mr-area" rows="2" placeholder="例：タトラス アゴルド、TATRAS AGORDO、MTK20A4148"></textarea>
           </div>
         </div>
         <details class="adv adv-small">
-          <summary><span class="adv-title">検索ワードも型番も入れないとき</span></summary>
+          <summary><span class="adv-title">検索ワードを入れないとき</span></summary>
           <div class="mr-field">
             <label for="mrQuery" class="field-label">検索する言葉 <small>空欄ならブランド名だけ</small></label>
             <input type="text" id="mrQuery" class="text-in" placeholder="例：クラッチバッグ" autocomplete="off">
           </div>
-          <p class="hint">検索ワードと型番が両方空欄のモデルは、「ブランド＋この言葉」で広く探して、写真が似ている出品だけを出します（時間がかかり、取りこぼしも出やすいので、できるだけ検索ワードを入れてください）。</p>
+          <p class="hint">検索ワードが空欄のモデルは、「ブランド＋この言葉」で広く探して、写真が似ている出品だけを出します（時間がかかり、取りこぼしも出やすいので、できるだけ検索ワードを入れてください）。</p>
         </details>
         <div class="mr-url">
           <label for="mrUrl" class="field-label">メルカリのURLから写真を取り込む <small>売り切れの商品ページでもOK</small></label>
@@ -128,7 +120,7 @@
         <div class="cond-card" id="mrMinProfitCard" hidden>
           <h3>最低利益額 <small>写真だけで探すモデル用</small></h3>
           <div class="num-box"><input type="number" id="mrMinProfit" min="0" step="500" inputmode="numeric"><span>円</span></div>
-          <div class="hint">検索ワード・型番が無いモデルは、この利益が出る値段までを探します</div>
+          <div class="hint">検索ワードが無いモデルは、この利益が出る値段までを探します</div>
         </div>
       </div>
       <div class="sub-head"><h3>仕入れ先</h3></div>
@@ -238,7 +230,7 @@
   <div class="guide-box" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
     <h2 id="guideTitle">使い方は3ステップ</h2>
     <ol class="guide-steps">
-      <li><span class="g-num">1</span><div><b>モデルを登録する</b><p>売れると分かっているモデルの「ブランド・モデル名・相場（メルカリで売れる値段）・写真」を入れて登録します。「検索ワード」や「型番」も入れると、その言葉で直接探すので見つかりやすくなります。講師が用意したモデルが最初から入っていることもあります。</p></div></li>
+      <li><span class="g-num">1</span><div><b>モデルを登録する</b><p>売れると分かっているモデルの「ブランド・モデル名・相場（メルカリで売れる値段）・写真」を入れて登録します。「検索ワード」（型番もここに）を入れると、その言葉で直接探すので見つかりやすくなります。講師が用意したモデルが最初から入っていることもあります。</p></div></li>
       <li><span class="g-num">2</span><div><b>「探す」にしてリサーチ開始</b><p>調べたいモデルのスイッチを「探す」にして、下の「リサーチ開始」を押します。ヤフオク・ラクマなどで同じモデルの出品を探します（1モデル数分ほど）。終わったら Mac の通知と音でお知らせします。</p></div></li>
       <li><span class="g-num">3</span><div><b>写真を見比べて仕入れる</b><p>結果は「A 型番一致 → B モデル名一致 → C 型番・モデル名の記載なし」の順に並びます。左の登録した写真と右の出品の写真を見比べてください。「仕入れ上限」（メルカリで売れた値段の60%・送料込み）より安ければ仕入れ候補です。違う商品は「✕ 違う」を押すと次から出ません。迷ったら講師に相談しましょう。</p></div></li>
     </ol>
