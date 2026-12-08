@@ -817,17 +817,58 @@ def match_number(text: str, pats: list[tuple[str, re.Pattern]]) -> str:
     return ""
 
 
+_BRAND_SEP = r"[\s\-_.・･ー〜~]*"
+
+
+def brand_spellings(e: dict, brand: str, free_research=None, model_extractor=None) -> list[str]:
+    """そのモデルのブランド名のつづり（カタカナ・英字・空白入り。ツールの表から）"""
+    import my_list
+    if free_research is None:
+        import free_research
+    if model_extractor is None:
+        import model_extractor
+    names = [brand, e.get("brand", "")] + free_research.brand_queries(brand) + list(model_extractor.brand_aliases(brand))
+    try:
+        names += list(my_list._all_alias_table().get(brand) or [])
+        names.append(my_list.auto_name_en({"name": brand, "name_en": "", "aliases": []}))
+    except Exception:
+        pass
+    return [n for n in dict.fromkeys(names) if n]
+
+
+def _brand_phrase_res(names: list[str]) -> list:
+    """ブランド名を文から除く正規表現（長いつづりから順。空白・ハイフン・中黒・長音があっても合う。
+    前後が文字・数字につながっているときは除かない＝別の言葉の一部は消さない。英字のつづりは英数字との境目だけ見る）"""
+    out, seen = [], set()
+    for n in sorted(names, key=lambda x: -len(_squash(x))):
+        sq = _squash(n)
+        if len(sq) < 2 or sq in seen:
+            continue
+        seen.add(sq)
+        body = _BRAND_SEP.join(re.escape(c) for c in sq) + _BRAND_SEP
+        if sq.isascii():
+            pat = r"(?<![A-Z0-9])" + body + r"(?![A-Z0-9])"
+        else:
+            pat = r"(?<!\w)" + body + r"(?!\w)"
+        out.append(re.compile(pat))
+    return out
+
+
 def name_terms(e: dict, brand: str) -> list[str]:
     """モデル名の照合に使う言葉: 登録のモデル名＋検索ワードからブランド名・型番・一般的な言葉を除いた残り"""
     import free_research
     import model_extractor
-    brand_words = {_squash(b) for b in ([brand, e.get("brand", "")] + free_research.brand_queries(brand)
-                                        + list(model_extractor.brand_aliases(brand)))}
+    names = brand_spellings(e, brand, free_research, model_extractor)
+    brand_words = {_squash(b) for b in names}
+    brand_res = _brand_phrase_res(names)
     generic = {_squash(w) for w in _GENERIC_WORDS}
     num_pats = number_patterns(entry_numbers(e))
     out = []
     for w in [e.get("name", "")] + list(e.get("words") or []):
-        for part in re.split(r"\s+", _norm_text(w)):
+        text = _norm_text(w)
+        for rx in brand_res:       # 「RALPH LAUREN」「Paul Smith」のような空白入りのブランド名を先に除く（2026-12-08）
+            text = rx.sub(" ", text)
+        for part in re.split(r"\s+", text):
             sq = _squash(part)
             if (len(sq) < 2 or (sq.isascii() and len(sq) < 3) or sq in brand_words or sq in generic
                     or match_number(part, num_pats) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):

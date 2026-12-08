@@ -76,6 +76,10 @@
   models_sync（`_clean`。SYNC_VERSION 3）・export_models も検索ワードだけ。除外ワード候補の［追加］は 覚えた除外ワード（`model_learn.add_word`、`/api/models/<id>/learn/add`）に入る。
   テスト `tests/test_words_only.py`。移行前の登録の控え model_registry.json.bak-20261208-133842-words-only。
   同日、カシミヤ100% のモデル（グッチ テーラードジャケット・アルマーニ チェスターコート）に「ブランド カシミヤ/カシミア ジャケット/コート」の検索ワードを入れた。
+- **2026-12-08: 決め手の言葉（`name_terms`）から空白入りのブランド名を除く**: 「RALPH LAUREN スーツ」が RALPH・LAUREN に分かれて決め手の言葉になり、タイトルにブランド名があるだけで B になっていた。
+  分ける前に ブランド名の全部のつづり（`brand_spellings` = brand・登録のブランド・brand_queries・brand_aliases・my_list の別名表・auto_name_en）を長い順に文から除く（`_brand_phrase_res`。空白・ハイフン・中黒・長音は無視。
+  前後が文字につながっていれば除かない＝ポールスミスコレクション・バーバリーズは今までどおり。英字は英数字との境目だけ見る）。検索語・型番(A)・カテゴリーは変えていない。
+  登録53件中12件の決め手の言葉が変わった（PAUL/SMITH・RALPH/LAUREN・ヴィヴィアン・ボッテガ・ドルガバ・D&G・MACKINTOSH・DIESEL などが消えた）。テスト `tests/test_brand_phrase.py`。
 - **検索ワード・型番で探す（2026-11-30。型番・除外ワードの欄は 2026-12-08 に削除＝上）**: 登録に任意の `words`（検索ワード）・`numbers`（型番。年式違いもまとめて）・`exclude`（除外ワード）。
   画面は登録フォームと編集に3つの欄（「、」か改行区切り）。どれかがあるモデルは1モデル1組で `_scan_words`: 検索ワード＋型番（末尾 -D を除いた形）で
   各仕入れ先を直接検索 → URL で重複除去 → 除外ワード・偽物等を除く → 文字で判定（タイトル → 型番一致でなければ説明文 `_DESC_MAX`=200件まで）:
