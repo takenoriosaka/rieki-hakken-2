@@ -854,8 +854,28 @@ def _brand_phrase_res(names: list[str]) -> list:
     return out
 
 
+class Term(str):
+    """モデル名の照合に使う言葉。値（str）は照合用の形（_squash 済み: 長音・空白・ハイフン等なし）、
+    .display は画面・ログに出す書いたままの形（NFKC・長音などはそのまま。前後のカッコ・記号は除く）。2026-12-08"""
+    display: str
+
+    def __new__(cls, key: str, display: str = ""):
+        obj = super().__new__(cls, key)
+        obj.display = display or key
+        return obj
+
+
+_TERM_TRIM = " \t「」『』【】［］()（）[]〈〉《》\"'“”‘’、。,:：;；!！?？/／"
+
+
+def term_display(t) -> str:
+    """照合の言葉 → 画面に出す形（Term でなければそのまま）"""
+    return getattr(t, "display", t) or ""
+
+
 def name_terms(e: dict, brand: str) -> list[str]:
-    """モデル名の照合に使う言葉: 登録のモデル名＋検索ワードからブランド名・型番・一般的な言葉を除いた残り"""
+    """モデル名の照合に使う言葉: 登録のモデル名＋検索ワードからブランド名・型番・一般的な言葉を除いた残り。
+    要素は Term（値は照合用の _squash 済みの形、.display は書いたままの形）"""
     import free_research
     import model_extractor
     names = brand_spellings(e, brand, free_research, model_extractor)
@@ -865,25 +885,36 @@ def name_terms(e: dict, brand: str) -> list[str]:
     num_pats = number_patterns(entry_numbers(e))
     out = []
     for w in [e.get("name", "")] + list(e.get("words") or []):
-        text = _norm_text(w)
+        text = unicodedata.normalize("NFKC", w or "")     # 表示用に大文字にしない（照合の形は _squash で大文字になる）
         for rx in brand_res:       # 「RALPH LAUREN」「Paul Smith」のような空白入りのブランド名を先に除く（2026-12-08）
-            text = rx.sub(" ", text)
+            text = re.sub(rx.pattern, " ", text, flags=re.IGNORECASE)
         for part in re.split(r"\s+", text):
             sq = _squash(part)
             if (len(sq) < 2 or (sq.isascii() and len(sq) < 3) or sq in brand_words or sq in generic
                     or match_number(part, num_pats) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):
                 continue
             if sq not in out:
-                out.append(sq)
+                out.append(Term(sq, part.strip(_TERM_TRIM) or part))
     return out
 
 
 def match_name(text: str, terms: list[str]) -> str:
+    """文の中にあるモデル名の言葉（画面に出す書いたままの形）。無ければ ''。照合は長音・空白・ハイフン等を無視"""
     t = _squash(text)
     for w in terms:
         if w in t:
-            return w
+            return term_display(w)
     return ""
+
+
+def display_matched(matched: str, terms: list) -> str:
+    """前の版で保存した照合用の形（ロングブツ）→ 書いたままの形（ロングブーツ）。合う言葉が無ければそのまま"""
+    if not matched:
+        return matched
+    for t in terms:
+        if str(t) == matched or (_squash(matched) == str(t)):
+            return term_display(t)
+    return matched
 
 
 def has_excluded(text: str, words: list[str]) -> str:
@@ -1452,7 +1483,7 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     label = f"{brand} {e['name']}"
     print(f"\n■ [{label}] 検索ワード・型番で探す（登録した相場 ¥{e['price']:,}）")
     print(f"  検索する言葉 {len(queries)}個: {'、'.join(queries)}")
-    print(f"  モデル名として見る言葉: {'、'.join(terms) or '（なし）'} / 型番 {len(num_pats)}個（年式違いも一致）")
+    print(f"  モデル名として見る言葉: {'、'.join(term_display(t) for t in terms) or '（なし）'} / 型番 {len(num_pats)}個（年式違いも一致）")
 
     # 0) 相場（メルカリ売れ値の中央値）と仕入れ上限
     if progress:

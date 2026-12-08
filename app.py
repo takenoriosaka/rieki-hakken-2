@@ -951,6 +951,28 @@ def _load_marks() -> dict:
         return {}
 
 
+def _fix_matched(results) -> None:
+    """前の版で保存した結果の「タイトルに『ロングブツ』」（照合用に長音・空白を除いた形）を、
+    今のモデルの言葉で書いたままの形（ロングブーツ）に直す（表示だけ。2026-12-08）"""
+    try:
+        entries = {e["id"]: e for e in model_match.load()["entries"]}
+    except Exception:
+        return
+    cache = {}
+    for r in results or []:
+        try:
+            reg = (r.get("free_info") or {}).get("registered") or {}
+            if reg.get("tier") != "B" or not reg.get("matched"):
+                continue
+            mid = reg.get("id")
+            if mid not in cache:
+                e = entries.get(mid)
+                cache[mid] = model_match.name_terms(e, e.get("brand", "")) if e else []
+            reg["matched"] = model_match.display_matched(reg["matched"], cache[mid])
+        except Exception:
+            continue
+
+
 def _load_last():
     try:
         with open(LAST_RESULT_PATH, encoding="utf-8") as f:
@@ -964,6 +986,7 @@ def _load_last():
         for r in JOB.results:          # 旧ジャンル名（ジュエリー）で保存された結果
             if isinstance(r, dict) and r.get("category"):
                 r["category"] = _cat(r["category"])
+        _fix_matched(JOB.results)
         JOB.conditions = snap.get("conditions", {})
         JOB.logs.extend(snap.get("logs", []))
     except FileNotFoundError:
@@ -1087,6 +1110,7 @@ def api_history_item(hid):
     for r in snap.get("results") or []:
         if isinstance(r, dict) and r.get("category"):
             r["category"] = _cat(r["category"])
+    _fix_matched(snap.get("results"))
     return jsonify({"ok": True, "snapshot": snap})
 
 
