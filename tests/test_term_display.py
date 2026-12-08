@@ -66,6 +66,18 @@ def test_app_fix_matched():
     assert rows[1]["free_info"]["registered"]["matched"] == "MTK20A4148"
 
 
+def test_app_fix_logs():
+    import app
+    e = next((x for x in mm.load()["entries"] if any("ー" in mm.term_display(t) for t in mm.name_terms(x, x["brand"]))), None)
+    if e is None:
+        return
+    t = next(t for t in mm.name_terms(e, e["brand"]) if "ー" in mm.term_display(t))
+    logs = ["■ [x]", f"  モデル名として見る言葉: {t}、知らない言葉 / 型番 0個（年式違いも一致）"]
+    out = app._fix_logs(logs)
+    assert out[0] == logs[0]
+    assert out[1] == f"  モデル名として見る言葉: {mm.term_display(t)}、知らない言葉 / 型番 0個（年式違いも一致）", out
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

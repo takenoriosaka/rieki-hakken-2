@@ -973,6 +973,32 @@ def _fix_matched(results) -> None:
             continue
 
 
+_TERMS_LOG = "モデル名として見る言葉: "
+
+
+def _fix_logs(logs) -> list:
+    """前の版のログの「モデル名として見る言葉: ロングブツ、…」を書いたままの形に直す（表示だけ。2026-12-08）"""
+    logs = list(logs or [])
+    if not any(_TERMS_LOG in str(x) for x in logs):
+        return logs
+    disp = {}
+    try:
+        for e in model_match.load()["entries"]:
+            for t in model_match.name_terms(e, e.get("brand", "")):
+                disp.setdefault(str(t), model_match.term_display(t))
+    except Exception:
+        return logs
+    out = []
+    for line in logs:
+        if isinstance(line, str) and _TERMS_LOG in line:
+            head, rest = line.split(_TERMS_LOG, 1)
+            words, sep, tail = rest.partition(" / ")
+            words = "、".join(disp.get(w, w) for w in words.split("、"))
+            line = head + _TERMS_LOG + words + sep + tail
+        out.append(line)
+    return out
+
+
 def _load_last():
     try:
         with open(LAST_RESULT_PATH, encoding="utf-8") as f:
@@ -988,7 +1014,7 @@ def _load_last():
                 r["category"] = _cat(r["category"])
         _fix_matched(JOB.results)
         JOB.conditions = snap.get("conditions", {})
-        JOB.logs.extend(snap.get("logs", []))
+        JOB.logs.extend(_fix_logs(snap.get("logs", [])))
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -1111,6 +1137,7 @@ def api_history_item(hid):
         if isinstance(r, dict) and r.get("category"):
             r["category"] = _cat(r["category"])
     _fix_matched(snap.get("results"))
+    snap["logs"] = _fix_logs(snap.get("logs"))
     return jsonify({"ok": True, "snapshot": snap})
 
 
