@@ -20,26 +20,26 @@ def terms(brand, words, name=""):
 
 
 def test_ralph_lauren_ascii_with_space():
-    t = terms("ラルフローレン", ["RALPH LAUREN スーツ"])
+    t = terms("ラルフローレン", ["RALPH LAUREN ポロベア"])
     assert "RALPH" not in t and "LAUREN" not in t and "RALPHLAUREN" not in t, t
-    assert t == terms("ラルフローレン", ["ラルフローレン スーツ"]) == ["スツ"], t
+    assert t == terms("ラルフローレン", ["ラルフローレン ポロベア"]) == ["ポロベア"], t
 
 
 def test_paul_smith():
-    assert terms("ポールスミス", ["Paul Smith ライダース"]) == ["ライダス"]
-    assert terms("ポールスミス", ["PAUL-SMITH ライダース"]) == ["ライダス"]
+    assert terms("ポールスミス", ["Paul Smith ミニクーパー"]) == ["ミニクパ"]
+    assert terms("ポールスミス", ["PAUL-SMITH ミニクーパー"]) == ["ミニクパ"]
 
 
 def test_brooks_harris_wang():
-    assert terms("ブルックスブラザーズ", ["Brooks Brothers セットアップ"]) == ["セットアップ"]
-    assert terms("ハリスツイード", ["Harris Tweed ヘリンボーン"]) == ["ヘリンボン"]
-    assert terms("アレキサンダーワン", ["ALEXANDER WANG ワンピース"]) == ["ワンピス"]
+    assert terms("ブルックスブラザーズ", ["Brooks Brothers ゴールデンフリース"]) == ["ゴルデンフリス"]
+    assert terms("ハリスツイード", ["Harris Tweed オーブマーク"]) == ["オブマク"]
+    assert terms("アレキサンダーワン", ["ALEXANDER WANG ロッコ"]) == ["ロッコ"]
 
 
 def test_katakana_brand_with_space_or_dot():
-    assert terms("ポールスミス", ["ポール スミス ライダース"]) == ["ライダス"]
-    assert terms("ポールスミス", ["ポール・スミス ライダース"]) == ["ライダス"]
-    assert terms("ラルフローレン", ["ラルフ ローレン ブレザー"]) == ["ブレザ"]
+    assert terms("ポールスミス", ["ポール スミス ミニクーパー"]) == ["ミニクパ"]
+    assert terms("ポールスミス", ["ポール・スミス ミニクーパー"]) == ["ミニクパ"]
+    assert terms("ラルフローレン", ["ラルフ ローレン ポロベア"]) == ["ポロベア"]
 
 
 def test_ascii_boundary_keeps_other_word():
@@ -51,8 +51,10 @@ def test_ascii_boundary_keeps_other_word():
 
 def test_katakana_compound_unchanged():
     # カタカナのブランド名が別の言葉とつながっているときは今までどおり（消さない）
-    assert terms("ポールスミス", ["ポールスミスコレクション レザー"]) == ["ポルスミスコレクション"]
-    assert terms("バーバリー", ["バーバリーズ トレンチコート"]) == ["ババリズ", "トレンチコト"]
+    # 2026-12-09 から ブランド名＋別ライン（コレクション・ズ）だけの言葉は決め手にしない
+    assert terms("ポールスミス", ["ポールスミスコレクション レザー"]) == []
+    assert terms("バーバリー", ["バーバリーズ トレンチコート"]) == []
+    assert terms("ポールスミス", ["ポールスミスミニクーパー"]) == ["ポルスミスミニクパ"]
 
 
 def test_existing_behaviour():

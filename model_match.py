@@ -734,13 +734,50 @@ _DESC_MAX = 200   # 説明文を読む出品の上限（1モデルあたり。�
 # 「年2桁＋季節1文字＋番号」の型番（タトラス: MTK20A4148 / MTKE21A4148-D / MTAT21A4754 / LTA13A4301）。
 # 頭の文字（M=メンズ/L=レディース）は同じ、系統の英字（TK・TKE・TA・TAT・TLA…）と年は違ってもよい
 _YEAR_NUMBER_RE = re.compile(r"([A-Z])([A-Z]{1,4})(\d{2})([AS])(\d{3,5})")
-# 検索ワードからモデル名を取り出すときに除く、ジャンル・性別などの一般的な言葉
+# 検索ワードからモデル名を取り出すときに除く、ジャンル・性別などの一般的な言葉。
+# 2026-12-09: アイテムの種類（スーツ・トレンチコート・ワンピース…）・色・柄・素材・付属の言葉も「決め手の言葉」（B）にしない
+#   （ヤフオク53件のリサーチで B 1,470件のほとんどが「スーツ」「ステンカラーコート」などの一般的な言葉だけで B になっていた）。
+#   決め手になるのはモデル・ライン固有の名前だけ（AGORDO・ポリテアマ・ディオニシオ・ブルガリ・ラグソール・G9・グッチシマ・ボルデュック…）。
+#   カシミヤ/カシミア はカシミヤ100%のモデル（グッチ・アルマーニ）で値段を決める言葉なので、ここには入れない（決め手のまま）。
 _GENERIC_WORDS = {
-    "ダウン", "ダウンジャケット", "ダウンコート", "ダウンベスト", "ジャケット", "コート", "アウター", "ブルゾン",
-    "パーカー", "ベスト", "バッグ", "ショルダーバッグ", "トートバッグ", "クラッチバッグ", "財布", "長財布", "ブーツ",
-    "スニーカー", "靴", "シューズ", "メンズ", "レディース", "ウール", "レザー", "中古", "美品", "新品",
-    "DOWN", "JACKET", "COAT", "BAG", "BOOTS", "MENS", "LADIES", "WOOL",
+    # 種類（アウター）
+    "ダウン", "ダウンジャケット", "ダウンコート", "ダウンベスト", "ダウンパーカー", "ジャケット", "コート", "アウター", "ブルゾン",
+    "ジャンパー", "パーカー", "パーカ", "ロングパーカー", "ベスト", "ジレ", "トレンチコート", "トレンチ", "ステンカラーコート", "ステンカラー",
+    "バルマカーンコート", "チェスターコート", "チェスターフィールドコート", "チェスター", "ロングコート", "ハーフコート", "ショートコート",
+    "ノーカラーコート", "ノーカラー", "ノーカラージャケット", "ピーコート", "Pコート", "ダッフルコート", "モッズコート", "ガウンコート",
+    "テーラードジャケット", "テーラード", "ブレザー", "紺ブレ", "ナイロンジャケット", "ナイロン", "レザージャケット", "レザーコート",
+    "ライダース", "ライダースジャケット", "シングルライダース", "ダブルライダース", "スカジャン", "スーベニアジャケット", "スーベニア",
+    "フライトジャケット", "フライト", "ボンバージャケット", "ボンバー", "MA1", "N3B", "N2B", "B3", "A2", "M65", "CWU",
+    "ムートン", "ムートンコート", "ムートンジャケット", "シープスキン", "ボア", "キルティング", "キルティングジャケット",
+    "キルティングブルゾン", "サファリジャケット", "サファリ", "マウンテンパーカー", "ミリタリージャケット", "カバーオール",
+    "スイングトップジャケット", "デニムジャケット", "Gジャン", "ポンチョ", "ケープ", "ライナー",
+    # 種類（服・靴・小物）
+    "スーツ", "セットアップ", "セットアップスーツ", "パンツスーツ", "スカートスーツ", "ワンピーススーツ", "アンサンブル", "タキシード",
+    "ワンピース", "ニットワンピース", "シャツワンピース", "ドレス", "カーディガン", "ニット", "セーター", "スカート", "パンツ", "スラックス",
+    "Tシャツ", "カットソー", "シャツ", "ブラウス", "スウェット", "トレーナー", "ノースリーブ",
+    "バッグ", "ショルダーバッグ", "トートバッグ", "クラッチバッグ", "財布", "長財布",
+    "ブーツ", "ロングブーツ", "ショートブーツ", "ミドルブーツ", "ニーハイブーツ", "アンクルブーツ", "ブーティ", "チェルシーブーツ",
+    "チェルシー", "サイドゴアブーツ", "サイドゴア", "スニーカー", "靴", "シューズ",
+    "喪服", "ブラックフォーマル", "フォーマル", "礼服",
+    # 付属・形・丈
+    "ワッペン", "フード", "フード付き", "ファー", "ファー付き", "ライナー付き", "ベルト付き", "金ボタン", "銀ボタン", "ボタン", "オーブボタン",
+    "オーブ", "切替", "切り替え", "バックプリーツ", "プリーツ", "ダブル", "シングル", "リバーシブル", "ロング", "ショート", "ミドル", "ショート丈",
+    "ロング丈", "ミニ", "裏地", "スエードロング",
+    # 色・柄
+    "赤", "黒", "紺", "白", "青", "茶", "ボルドー", "ワインレッド", "レッド", "ブラック", "ネイビー", "ベージュ", "ライトベージュ", "キャメル",
+    "グレー", "ブラウン", "シルバー", "ホワイト", "花柄", "ストライプ", "チェック", "千鳥", "千鳥柄", "ヘリンボーン", "ペイズリー", "春",
+    # 素材
+    "レザー", "ラムレザー", "スエード", "ツイード", "モヘア", "モヘヤ", "シルク", "ウール", "コットン",
+    # 性別・状態
+    "メンズ", "レディース", "中古", "美品", "新品",
+    # ブランドの別ライン・つづりの続き（「ジョルジオアルマーニ」→ ジョルジオ、「バーバリーロンドン」→ ロンドン など。検索語には残してよい）
+    "ジョルジオ", "エンポリオ", "クリスチャン", "ロンドン", "ブラックレーベル", "ブルーレーベル", "レッドレーベル",
+    "ホワイトレーベル", "レーベル", "コレクション", "フィロソフィー", "ムッシュ", "スポーツ", "オム", "ジーンズ", "GIORGIO", "EMPORIO",
+    "CHRISTIAN", "LONDON", "COLLECTION", "PHILOSOPHY", "LABEL",
+    "DOWN", "JACKET", "COAT", "BAG", "BOOTS", "MENS", "LADIES", "WOOL", "SUIT", "SETUP",
 }
+# 一般的な言葉を除いたあとに残っても意味のない字（「モヘヤ混」の混、「花柄切替」の柄 等）
+_FILLER_RE = re.compile(r"[混柄製系付用丈ズ]|つき|入り|\d+%|%|\d+")
 
 
 def _norm_text(s: str) -> str:
@@ -862,6 +899,7 @@ class Term(str):
     def __new__(cls, key: str, display: str = ""):
         obj = super().__new__(cls, key)
         obj.display = display or key
+        obj.rx = None
         return obj
 
 
@@ -893,36 +931,95 @@ def term_display(t) -> str:
     return getattr(t, "display", t) or ""
 
 
+def _generic_sorted() -> list[str]:
+    return sorted({_squash(w) for w in _GENERIC_WORDS}, key=len, reverse=True)
+
+
+def _is_generic_part(sq: str, brand_words, generic_sorted=None) -> bool:
+    """決め手にならない言葉か: ブランド名（つづりの全部）・一般的な言葉（種類・色・柄・素材・別ライン）・意味のない字を
+    文字の中から全部除いて、2文字以上が残らなければ一般的な言葉（「ステンカラーコート」「ジョルジオアルマーニ」「シルク混ツイード」
+    「バーバリーズ」「レザーテーラード」は一般的、「グッチシマ」「ポリテアマ」「ミニクーパー」は決め手）。2026-12-09"""
+    rest = sq
+    for b in sorted((x for x in brand_words if x and len(x) >= 2), key=len, reverse=True):
+        rest = rest.replace(b, " ")
+    for g in (generic_sorted or _generic_sorted()):
+        rest = rest.replace(g, " ")
+    rest = _FILLER_RE.sub(" ", rest)
+    return max((len(x) for x in rest.split()), default=0) < 2
+
+
+# 短い言葉は前後の境目を見る（G9 が G90 に、チマ が チマチマ・チマチョゴリ に当たらないように。2026-12-09）
+_KATA = r"\u30A0-\u30FF\uFF66-\uFF9F"
+
+
+def _short_rx(sq: str) -> re.Pattern | None:
+    """短い決め手の言葉の照合用の正規表現（_norm_text した文に使う）。普通の長さなら None（部分一致で照合）"""
+    if sq.isascii() and len(sq) <= 4 and re.search(r"\d", sq) and re.search(r"[A-Z]", sq):
+        body = r"[\s\-]?".join(re.escape(c) for c in sq)
+        return re.compile(rf"(?<![A-Z0-9]){body}(?![A-Z0-9])")
+    if len(sq) == 2 and re.fullmatch(rf"[{_KATA}]+", sq):
+        # カタカナ2文字（ラグ・チマ）: 前がカタカナでない・後ろがカタカナでないか、一般的な言葉（ブーツ・ダウン 等）が続く（_short_ok）
+        body = "ー?".join(re.escape(c) for c in sq)
+        return re.compile(rf"(?<![{_KATA}]){body}ー?")
+    return None
+
+
+def _short_ok(n: str, end: int) -> bool:
+    """短い言葉の後ろ: カタカナが続かない（チマチマ・ラグジュアリーは不可）か、一般的な言葉が続く（ラグブーツ・チマダウン は可）"""
+    if end >= len(n) or not re.match(rf"[{_KATA}]", n[end]):
+        return True
+    rest = _squash(n[end:end + 16])
+    return any(rest.startswith(g) for g in _generic_sorted() if not g.isascii() and len(g) >= 2)
+
+
 def name_terms(e: dict, brand: str) -> list[str]:
-    """モデル名の照合に使う言葉: 登録のモデル名＋検索ワードからブランド名・型番・一般的な言葉を除いた残り。
+    """モデル名の照合に使う言葉（決め手の言葉＝B）: 登録のモデル名＋検索ワードからブランド名・型番・一般的な言葉を除いた残り。
+    モデル名は カッコ・中黒でも分ける（「ダウンコート(ポリテアマ)」→ ポリテアマ、「セットアップスーツ(紺ストライプ)」→ なし）。
     要素は Term（値は照合用の _squash 済みの形、.display は書いたままの形）"""
     import free_research
     import model_extractor
     names = brand_spellings(e, brand, free_research, model_extractor)
     brand_words = {_squash(b) for b in names}
     brand_res = _brand_phrase_res(names)
-    generic = {_squash(w) for w in _GENERIC_WORDS}
+    gsorted = _generic_sorted()
     num_pats = number_patterns(entry_numbers(e))
     out = []
-    for w in [e.get("name", "")] + list(e.get("words") or []):
+    for i, w in enumerate([e.get("name", "")] + list(e.get("words") or [])):
         text = unicodedata.normalize("NFKC", w or "")     # 表示用に大文字にしない（照合の形は _squash で大文字になる）
         for rx in brand_res:       # 「RALPH LAUREN」「Paul Smith」のような空白入りのブランド名を先に除く（2026-12-08）
             text = re.sub(rx.pattern, " ", text, flags=re.IGNORECASE)
+        if i == 0:                 # 登録のモデル名はカッコ・中黒・読点・スラッシュでも分ける（2026-12-09）
+            text = re.sub(r"[()（）\[\]［］【】「」『』・/／、,]", " ", text)
         for part in re.split(r"\s+", text):
             sq = _squash(part)
-            if (len(sq) < 2 or (sq.isascii() and len(sq) < 3) or sq in brand_words or sq in generic
-                    or match_number(part, num_pats) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):
+            if not sq or match_number(part, num_pats):
+                continue
+            short = _short_rx(sq)
+            if short is None and (len(sq) < 2 or (sq.isascii() and len(sq) < 3) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):
+                continue
+            if sq in brand_words or (not (short is not None and sq.isascii()) and _is_generic_part(sq, brand_words, gsorted)):
                 continue
             if sq not in out:
-                out.append(Term(sq, _term_disp(part)))
+                t = Term(sq, _term_disp(part))
+                t.rx = short
+                out.append(t)
     return out
 
 
 def match_name(text: str, terms: list[str]) -> str:
-    """文の中にあるモデル名の言葉（画面に出す書いたままの形）。無ければ ''。照合は長音・空白・ハイフン等を無視"""
+    """文の中にあるモデル名の言葉（画面に出す書いたままの形）。無ければ ''。照合は長音・空白・ハイフン等を無視
+    （短い言葉は境目を見る: _short_rx）"""
     t = _squash(text)
+    n = None
     for w in terms:
-        if w in t:
+        rx = getattr(w, "rx", None)
+        if rx is not None:
+            if n is None:
+                n = _norm_text(text)
+            for m in rx.finditer(n):
+                if _short_ok(n, m.end()):
+                    return term_display(w)
+        elif w in t:
             return term_display(w)
     return ""
 
@@ -973,6 +1070,62 @@ def other_number(text: str, e: dict, num_pats) -> str:
         if not match_number(m.group(0), num_pats):
             return re.sub(r"[\s\-]", "", m.group(0))
     return ""
+
+
+# ── キッズ・付属品だけ・小物の出品（タイトルで判定。2026-12-09） ─────────────────────────────
+# 「保存袋付き」「ハンガー付き」のような本体に付いてくるものは外さない。付属品の言葉が 本体の言葉より前にある・本体の言葉が無い・
+# 「のみ」「だけ」「〜枚」「購入時の」があるときだけ「付属品だけの出品」とみなす
+_KIDS_TITLE_RE = re.compile(r"キッズ|KIDS|子供|子ども|こども|ジュニア|JUNIOR|チルドレン|CHILDREN|ベビー(?!ピンク|ブルー|カシミ|アルパカ|ドール|フェイス)|"
+                            r"(?<![丈幅肩袖長裄股下囲\d])(?:80|90|100|110|120|130|140)\s*(?:cm|CM|センチ)(?!\s*(?:丈|幅))|"
+                            r"(?:サイズ|SIZE)\s*(?:80|90|100|110|120|130|140)(?![\d.])")
+_ACC_WORDS = r"保存袋|布袋|袋|空箱|箱|付属品|ハンガー|ガーメントケース|ガーメントバッグ|ガーメント|ショッパー|ショップ袋|紙袋|ノベルティ|非売品|替えボタン|予備ボタン|カタログ"
+_ACC_RE = re.compile(_ACC_WORDS)
+_ACC_ONLY_RE = re.compile(rf"(?:{_ACC_WORDS}|ライナー|フード|ファー|ベルト|タグ|ボタン)\s*(?:のみ|だけ)|購入時の|\d+\s*枚(?:セット)?")
+_ATTACHED_AFTER_RE = re.compile(r"\s*(?:・|、|/|&|＆|\+|＋)?\s*(?:付き|付|つき|あり|有り|有|入り|込み|同梱|完備)")
+_GOODS_RE = re.compile(r"財布|長財布|キーケース|カードケース|コインケース|名刺入れ|パスケース|ポーチ|バッグ|リュック|ネクタイ|マフラー|ストール|"
+                       r"スカーフ|ハンカチ|キーホルダー|キーリング|チャーム|香水|傘|手袋|グローブ|ブローチ|ネックレス|ピアス|ブレスレット|サングラス|帽子|キャップ")
+_MAIN_ITEM_RE = re.compile(r"コート|ジャケット|ブルゾン|ダウン|ベスト|ジレ|パーカ|スーツ|セットアップ|ワンピース|カーディガン|ニット|セーター|スカート|"
+                           r"パンツ|シャツ|ブラウス|ブーツ|ブーティ|スカジャン|ライダース|ブレザー|アンサンブル|喪服|ムートン|JACKET|COAT|BOOTS|SUIT")
+
+
+def _first_free(rx: re.Pattern, t: str) -> re.Match | None:
+    """付属の言い方（〜付き・〜あり）でない最初の一致"""
+    for m in rx.finditer(t):
+        if _ATTACHED_AFTER_RE.match(t, m.end()):
+            continue
+        if re.search(r"(?:付属品?|付属物|付き)\s*[:：]?\s*$", t[max(0, m.start() - 6):m.start()]):
+            continue
+        return m
+    return None
+
+
+def junk_reason(title: str, e: dict, cls: dict | None = None) -> tuple[str, str, str]:
+    """検索ワードで探したモデルの出品が キッズ・付属品だけ・小物 なら (理由, by, 当たった言葉)。違えば ("", "", "")。
+    モデルの名前・検索ワード自体にその言葉があれば外さない"""
+    t = _norm_text(title)
+    own = _norm_text(" ".join([e.get("name", "")] + list(e.get("words") or [])))
+    m = _KIDS_TITLE_RE.search(t)
+    if m and not _KIDS_TITLE_RE.search(own):
+        return "キッズ・子供用のため（タイトル）", "kids", m.group(0)
+    main = _MAIN_ITEM_RE.search(t)
+    # 本体の言葉の直後に「用」（「ブーツ用 保存袋」）は本体ではない
+    while main and t[main.end():main.end() + 1] == "用":
+        main = _MAIN_ITEM_RE.search(t, main.end())
+    acc = _first_free(_ACC_RE, t)
+    if acc and not _ACC_RE.search(own):
+        only = _ACC_ONLY_RE.search(t)
+        if only or not main or acc.start() < main.start():
+            return "付属品だけの出品のため（タイトル）", "accessory", (only.group(0) if only else acc.group(0))
+    else:
+        only = re.search(r"(?:ライナー|フード|ファー|ベルト|タグ|ボタン)\s*(?:のみ|だけ)", t)
+        if only:
+            return "付属品だけの出品のため（タイトル）", "accessory", only.group(0)
+    kind = (cls or {}).get("kind", "")
+    if kind not in ("bag", "goods"):
+        g = _first_free(_GOODS_RE, t)
+        if g and not _GOODS_RE.search(own) and (not main or g.start() < main.start()):
+            return "財布・バッグ・小物のため（タイトル）", "goods", g.group(0)
+    return "", "", ""
 
 
 def _uses_words(e: dict) -> bool:
@@ -1121,6 +1274,15 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
             stats["learn"] = dict(model_learn.stats)
         except Exception:
             pass
+        qh = stats.get("query_hits") if isinstance(stats.get("query_hits"), list) else []
+        if qh:
+            zero = [f"{x['model']}「{x['query']}」" for x in qh if not x["n"]]
+            print(f"[検索ワードの件数] 検索 {len(qh)}回・0件の検索ワード {len(zero)}個{'： ' + '、'.join(zero) if zero else ''}")
+        if stats.get("desc_read"):
+            print(f"[説明文] 読んだ {stats['desc_read']}件・取れなかった {stats.get('desc_failed', 0)}件")
+        if stats.get("junk_kids") or stats.get("junk_accessory") or stats.get("junk_goods"):
+            print(f"[タイトルで除外] キッズ {stats.get('junk_kids', 0)}件・付属品だけ {stats.get('junk_accessory', 0)}件・"
+                  f"財布・バッグ・小物 {stats.get('junk_goods', 0)}件")
         if stats.get("tier_A") or stats.get("tier_B") or stats.get("tier_C"):
             print(f"[検索ワード・型番で探した結果（画面と同じ数）] 上限内: A 型番一致 {stats.get('tier_A', 0)}件・B モデル名一致 {stats.get('tier_B', 0)}件・"
                   f"C 写真だけ似ている {stats.get('tier_C', 0)}件 / 上限を超えている {stats.get('over_cap', 0)}件")
@@ -1179,6 +1341,9 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
             new = [it for it in got if it.url and it.url not in seen]
             seen.update(it.url for it in new)
             print(f"  [{scan_main.SOURCE_LABELS[key]}] 「{q}」 {len(got)}件（新規 {len(new)}件）")
+            if not isinstance(stats.get("query_hits"), list):
+                stats["query_hits"] = []
+            stats["query_hits"].append({"model": label, "id": e["id"], "source": key, "query": q, "n": len(got), "new": len(new)})
             items += new
             time.sleep(1)
     stats["searched"] += len(items)
@@ -1294,6 +1459,17 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
     queries = plain_words(e) or [_number_core(n) for n in entry_numbers(e)]
     mcls = categories.of_entry(e)
     seen, prices = set(), []
+    n_junk = 0
+    try:
+        import model_learn
+        learned = [w["word"] for w in model_learn.rules_of(e["id"])["words"]]
+    except Exception:
+        learned = []
+    if not (terms or num_pats):
+        # 決め手の言葉も型番も無いモデル（2026-12-09）: 一般的な言葉で取った売り切れは別のモデルが混ざるので、登録した相場を使う
+        print("  [相場] 決め手の言葉・型番が無いモデルなので、メルカリの売り切れは使わず登録した相場で計算します")
+        return {"median": int(e["price"]), "n": 0, "queries": queries, "enough": False, "source": "registered",
+                "cat_out": 0, "no_terms": True}
     cat_out = []     # カテゴリーが違うので相場から外した売り切れ（ベスト混入で相場がずれるのを防ぐ。型番一致は外さない）
     for q in queries:
         try:
@@ -1311,6 +1487,9 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
             by_number = match_number(title, num_pats)
             if not (by_number or match_name(title, terms)):
                 continue
+            if junk_reason(title, e, mcls)[0] or (learned and has_excluded(title, learned)):
+                n_junk += 1          # キッズ・付属品だけ・小物・覚えた除外ワード（タイトル）は相場に入れない
+                continue
             seen.add(url)
             if mcls and not by_number and r.get("cat"):
                 power, why = categories.check(e, r["cat"], mcls, title)
@@ -1321,6 +1500,8 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
     if cat_out:
         print(f"  [相場] カテゴリーが違う売り切れ {len(cat_out)}件を相場から外しました"
               f"（例: {cat_out[0]['reason']}「{cat_out[0]['title'][:30]}」¥{cat_out[0]['price']:,}）")
+    if n_junk:
+        print(f"  [相場] キッズ・付属品だけ・小物・覚えた除外ワードの売り切れ {n_junk}件を相場から外しました")
     summ = free_research.summarize(prices) if len(prices) >= _MIN_SOLD else None
     if summ:
         return {"median": summ["median"], "n": summ["n"], "q1": summ["q1"], "q3": summ["q3"],
@@ -1546,6 +1727,9 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
             for it in new:
                 found_by[it.url] = q
             print(f"  [{scan_main.SOURCE_LABELS[key]}] 「{q}」 {len(got)}件（新規 {len(new)}件）")
+            if not isinstance(stats.get("query_hits"), list):
+                stats["query_hits"] = []
+            stats["query_hits"].append({"model": label, "id": e["id"], "source": key, "query": q, "n": len(got), "new": len(new)})
             items += new
             if key == "yahoo_flea" and yahoo_flea_market.last_status == 429:
                 print("  [Yahoo!フリマ] 混雑しているため（429）、30秒待って この回の Yahoo!フリマの検索をやめます")
@@ -1592,6 +1776,10 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
             progress(index, total, f"{label}：説明文で型番を確認中（{len(need_desc)}件）", n_search, n_search)
         descs = scan_main.fetch_descriptions(need_desc, page, should_stop)
         stats["desc_read"] += len(need_desc)
+        n_fail = sum(1 for it in need_desc if not descs.get(it.url))
+        stats["desc_failed"] = stats.get("desc_failed", 0) + n_fail
+        if n_fail:
+            print(f"  [説明文] 取れなかった出品 {n_fail}件 / {len(need_desc)}件")
     out_items = []
     for it in kept:
         d = descs.get(it.url, "") or ""
@@ -1694,6 +1882,15 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
         deals.append(deal)
         if live:
             live.deal(deal)
+    # 4.5) キッズ・付属品だけ・小物（タイトル。A も対象: 「AGORDO 保存袋のみ」等）→ 除外した商品へ（2026-12-09）
+    import categories
+    mcls_e = categories.of_entry(e)
+    for deal in deals:
+        why, by, word = junk_reason(deal.item.title, e, mcls_e)
+        if why:
+            deal.free_info["registered"]["excluded"] = {"reason": why, "by": by, "text": word}
+            stats[f"junk_{by}"] = stats.get(f"junk_{by}", 0) + 1
+            print(f"    [除外・{why}] 「{word}」: {deal.item.title[:60]}")
     # 5) 覚えた除外ワード・種類・形（文章 → 画像）。外したものは消さずに excluded の印（結果の一番下「除外した商品」）
     try:
         model_learn.apply(e, deals, descs, settings,

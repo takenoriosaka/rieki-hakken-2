@@ -21,27 +21,27 @@ def terms(brand, words, name=""):
 
 
 def test_keys_unchanged_and_display_kept():
-    t = terms("ポールスミス", ["Paul Smith ライダース", "ポールスミス ステンカラーコート"], name="【ロングブーツ】")
-    assert t == ["【ロングブツ】", "ライダス", "ステンカラコト"], t      # 照合の形は今までどおり（カッコも残る）
-    assert [mm.term_display(x) for x in t] == ["ロングブーツ", "ライダース", "ステンカラーコート"]
+    t = terms("ポールスミス", ["Paul Smith ミニクーパー", "ポールスミス ワゴンカー"], name="【ブティック柄】")
+    assert t == ["ブティック柄", "ミニクパ", "ワゴンカ"], t      # 照合の形（モデル名はカッコでも分ける。2026-12-09）
+    assert [mm.term_display(x) for x in t] == ["ブティック柄", "ミニクーパー", "ワゴンカー"]
 
 
 def test_inner_brackets_kept():
-    t = terms("バーバリー", ["バーバリー トレンチコート(ライナー付き)", "バーバリー （ロング"])
-    assert [mm.term_display(x) for x in t] == ["トレンチコート(ライナー付き)", "ロング"], [mm.term_display(x) for x in t]
+    t = terms("バーバリー", ["バーバリー ノバチェック(ライナー付き)", "バーバリー （ホースフェリー"])
+    assert [mm.term_display(x) for x in t] == ["ノバチェック(ライナー付き)", "ホースフェリー"], [mm.term_display(x) for x in t]
 
 
 def test_match_name_returns_display_and_stays_tolerant():
-    t = terms("ポールスミス", ["ポールスミス レザージャケット"])
-    assert mm.match_name("ポールスミス レザー ジャケット 黒", t) == "レザージャケット"
-    assert mm.match_name("ポールスミス レザジャケット", t) == "レザージャケット"
-    assert mm.match_name("ポールスミス ﾚｻﾞｰｼﾞｬｹｯﾄ", t) == "レザージャケット"
+    t = terms("ポールスミス", ["ポールスミス ミニクーパー"])
+    assert mm.match_name("ポールスミス ミニ クーパー 黒", t) == "ミニクーパー"
+    assert mm.match_name("ポールスミス ミニクパー", t) == "ミニクーパー"
+    assert mm.match_name("ポールスミス ﾐﾆｸｰﾊﾟｰ", t) == "ミニクーパー"
     assert mm.match_name("ポールスミス コート", t) == ""
 
 
 def test_classify_b_display():
-    t = terms("バーバリー", ["バーバリー トレンチコート"])
-    assert mm.classify("バーバリー トレンチ・コート ベージュ", "", [], t) == ("B", "トレンチコート", "タイトル")
+    t = terms("タトラス", ["タトラス ポリテアマ"])
+    assert mm.classify("タトラス ポリ・テアマ 黒", "", [], t) == ("B", "ポリテアマ", "タイトル")
 
 
 def test_ascii_display_keeps_case():
@@ -51,9 +51,9 @@ def test_ascii_display_keeps_case():
 
 
 def test_display_matched_for_old_results():
-    t = terms("ポールスミス", ["ポールスミス ロングブーツ"])
-    assert mm.display_matched("ロングブツ", t) == "ロングブーツ"
-    assert mm.display_matched("ロングブーツ", t) == "ロングブーツ"
+    t = terms("ボッテガヴェネタ", ["ボッテガ ラグソール"])
+    assert mm.display_matched("ラグソル", t) == "ラグソール"
+    assert mm.display_matched("ラグソール", t) == "ラグソール"
     assert mm.display_matched("ほかの言葉", t) == "ほかの言葉"
     assert mm.display_matched("", t) == ""
 
