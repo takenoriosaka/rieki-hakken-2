@@ -775,7 +775,30 @@ _GENERIC_WORDS = {
     "ホワイトレーベル", "レーベル", "コレクション", "フィロソフィー", "ムッシュ", "スポーツ", "オム", "ジーンズ", "GIORGIO", "EMPORIO",
     "CHRISTIAN", "LONDON", "COLLECTION", "PHILOSOPHY", "LABEL",
     "DOWN", "JACKET", "COAT", "BAG", "BOOTS", "MENS", "LADIES", "WOOL", "SUIT", "SETUP",
+    # 2026-12-09 追加（シートから足した49件で出た一般的な言葉）
+    # 種類
+    "スリーピース", "スリーピーススーツ", "3ピース", "ツーピース", "ニットセーター", "スイングトップ", "ミリタリー",
+    "ハンドバッグ", "ビニールバッグ", "ビニール", "ボストンバッグ", "リュック", "ポーチ",
+    "パンプス", "ローヒール", "ハイヒール", "プレーントゥ", "ローファー", "サンダル", "レザースニーカー",
+    "ハット", "バケットハット", "麦わら帽子", "ストローハット", "帽子", "キャップ", "つば広",
+    "長傘", "日傘", "雨傘", "折りたたみ傘", "折りたたみ日傘", "折り畳み傘", "折り畳み日傘",
+    "ぬいぐるみ", "テディベア",
+    # 付属・飾り
+    "パンチングメッシュ", "パンチング", "メッシュ", "ボアライナー", "ベルト", "ロゴ", "デカロゴ", "ロゴボタン", "銀ロゴボタン",
+    "装飾", "刺繍", "黒タグ", "現行",
+    # 色・柄
+    "カーキ", "ダークグレー", "チャコールグレー", "グリーン", "ピンク", "イエロー", "オレンジ", "パープル",
+    "無地", "黒無地", "ドット", "ドット柄", "水玉", "レオパード", "ヒョウ柄", "豹柄", "ゼブラ", "ボーダー", "迷彩",
+    # 素材
+    "牛革", "羊革", "豚革", "馬革", "本革", "ラムスキン", "カウレザー", "ゴートレザー", "ベロア", "ベルベット", "ラフィア",
+    "リネン", "デニム", "キャンバス", "アルパカ", "アンゴラ",
+    # 別ライン
+    "ジャンニ", "GIANNI", "ウーマン", "WOMAN", "クレストブリッジ", "CRESTBRIDGE",
 }
+# カシミヤ/カシミア はモデル名に「カシミヤ100%」とあるモデル（グッチ・アルマーニのカシミヤ100%）だけ決め手にする。
+# カシミヤ混のモデル（ディオール ムッシュ・グッチ スーツ・ポールスミス パンツスーツ…）では一般的な言葉（2026-12-09）
+_CASHMERE_WORDS = ("カシミヤ", "カシミア")
+_CASHMERE_100_RE = re.compile(r"カシミ[ヤア]\s*100")
 # 一般的な言葉を除いたあとに残っても意味のない字（「モヘヤ混」の混、「花柄切替」の柄 等）
 _FILLER_RE = re.compile(r"[混柄製系付用丈ズ]|つき|入り|\d+%|%|\d+")
 
@@ -870,7 +893,62 @@ def brand_spellings(e: dict, brand: str, free_research=None, model_extractor=Non
         names.append(my_list.auto_name_en({"name": brand, "name_en": "", "aliases": []}))
     except Exception:
         pass
+    for b in (brand, e.get("brand", "")):                 # ツールの表に無いブランドのつづり（2026-12-09）
+        names += _EXTRA_BRAND_SPELLINGS.get(_squash(b), [])
+    names += _own_latin_brand(e, names)
     return [n for n in dict.fromkeys(names) if n]
+
+
+# ブランドの表（brands.json・別名表）に無い、または足りないブランドのつづり。決め手の言葉から除くためだけに使う（検索語は変えない）。2026-12-09
+_EXTRA_BRAND_SPELLINGS = {_squash(k): v for k, v in {
+    "グリーディレーシング": ["GREEDY RACING", "グリーディーレーシング"],
+    "エデュケーションフロムヤングマシーン": ["EDUCATION FROM YOUNG MACHINES", "エデュケーションフロムヤングマシーンズ"],
+    "ヘレンカミンスキー": ["HELEN KAMINSKI", "HELEN KAMINSKY"],
+    "ロベルタディカメリーノ": ["ロベルタ", "ROBERTA DI CAMERINO"],
+    "イヴ・サンローラン": ["イヴサンローラン", "イブサンローラン", "サンローラン", "サンローランパリ", "SAINT LAURENT",
+                           "SAINT LAURENT PARIS", "YVES SAINT LAURENT", "YSL"],
+    "ヴェルサーチェ": ["ヴェルサーチ", "ベルサーチ", "ベルサーチェ", "VERSACE"],
+    "コーチ": ["COACH"],
+    "ヴィヴィアンウエストウッド": ["ヴィヴィアン", "VIVIENNE WESTWOOD", "VIVIENNE"],
+}.items()}
+
+# 検索ワードの頭の英字の並び（「GREEDY RACING レザージャケット」の GREEDY RACING）。後ろに空白と英字以外の言葉が続くときだけ
+_LEAD_LATIN_RE = re.compile(r"^([A-Z][A-Z0-9&'.\- ]*[A-Z.])\s+(?=[^\x00-\x7F])")
+
+
+def _own_latin_brand(e: dict, known: list[str]) -> list[str]:
+    """モデル自身の検索ワードから、ブランドの英字のつづりを取る（2026-12-09）。
+    「グリーディレーシング ライダース」「GREEDY RACING レザージャケット」のように、ほかの検索ワードがカタカナのブランド名で始まり、
+    この言葉が「英字の並び＋アイテムの言葉」なら、頭の英字の並びをブランドのつづりとみなす。使うのは
+    後ろの言葉が カタカナのブランド名で始まる検索ワードの後ろの言葉と同じとき（Roberta di Camerino バゴンギ ↔ ロベルタ バゴンギ）か、
+    どちらの後ろの言葉も一般的な言葉だけのとき。「タトラス アゴルド」と「AGORDO ダウン」なら AGORDO はブランドとみなさない"""
+    words = [unicodedata.normalize("NFKC", w or "").strip() for w in plain_words(e)]
+    known_sq = {_squash(k) for k in known if k and len(_squash(k)) >= 2}
+    kata_sq = {k for k in known_sq if not k.isascii()}
+
+    def rest_of(w: str) -> str:
+        return " ".join(w.split()[1:])
+
+    def all_generic(text: str) -> bool:
+        return all(_is_generic_part(_squash(t), known_sq) for t in text.split() if _squash(t))
+
+    led = [rest_of(w) for w in words if w.split() and _squash(w.split()[0]) in kata_sq]
+    if not led:
+        return []
+    led_sq = {_squash(r) for r in led}
+    led_generic = all(all_generic(r) for r in led)
+    out = []
+    for w in words:
+        m = _LEAD_LATIN_RE.match(w.upper())
+        if not m:
+            continue
+        run = m.group(1).strip()
+        if len(_squash(run)) < 3 or is_number_word(run) or _squash(run) in _GENERIC_SQ or _squash(run) in known_sq:
+            continue
+        rest = w[m.end():]
+        if _squash(rest) in led_sq or (led_generic and all_generic(rest)):
+            out.append(run)
+    return out
 
 
 def _brand_phrase_res(names: list[str]) -> list:
@@ -931,8 +1009,11 @@ def term_display(t) -> str:
     return getattr(t, "display", t) or ""
 
 
+_GENERIC_SQ = {_squash(w) for w in _GENERIC_WORDS}
+
+
 def _generic_sorted() -> list[str]:
-    return sorted({_squash(w) for w in _GENERIC_WORDS}, key=len, reverse=True)
+    return sorted(_GENERIC_SQ, key=len, reverse=True)
 
 
 def _is_generic_part(sq: str, brand_words, generic_sorted=None) -> bool:
@@ -982,6 +1063,11 @@ def name_terms(e: dict, brand: str) -> list[str]:
     brand_words = {_squash(b) for b in names}
     brand_res = _brand_phrase_res(names)
     gsorted = _generic_sorted()
+    generic_set = set(_GENERIC_SQ)
+    if not _CASHMERE_100_RE.search(unicodedata.normalize("NFKC", e.get("name", ""))):
+        # カシミヤ100% でないモデルでは カシミヤ/カシミア も一般的な言葉（2026-12-09）
+        generic_set |= {_squash(c) for c in _CASHMERE_WORDS}
+        gsorted = sorted(generic_set, key=len, reverse=True)
     num_pats = number_patterns(entry_numbers(e))
     out = []
     for i, w in enumerate([e.get("name", "")] + list(e.get("words") or [])):
@@ -997,7 +1083,7 @@ def name_terms(e: dict, brand: str) -> list[str]:
             short = _short_rx(sq)
             if short is None and (len(sq) < 2 or (sq.isascii() and len(sq) < 3) or re.fullmatch(r"[A-Z0-9]*\d[A-Z0-9]*", sq)):
                 continue
-            if sq in brand_words or (not (short is not None and sq.isascii()) and _is_generic_part(sq, brand_words, gsorted)):
+            if sq in brand_words or sq in generic_set or (not (short is not None and sq.isascii()) and _is_generic_part(sq, brand_words, gsorted)):
                 continue
             if sq not in out:
                 t = Term(sq, _term_disp(part))
