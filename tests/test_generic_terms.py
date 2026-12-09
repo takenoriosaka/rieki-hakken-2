@@ -70,6 +70,7 @@ def test_junk_reason():
     assert j("バーバリー チルドレン トレンチ") == "kids"
     assert j("ダウン サイズ120") == "kids"
     assert j("バーバリー トレンチコート 着丈100cm") == ""
+    assert j("バーバリー トレンチコート ベルト付 身丈約120cm 中古品") == ""
     assert j("ベビーピンク コート") == ""
     assert j("ネクタイ GIORGIO ARMANI") == "goods"
     assert j("アルマーニ スーツ ネクタイ付き") == ""
