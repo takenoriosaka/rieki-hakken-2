@@ -6,6 +6,12 @@
   d) 2回目（仲間が後でカテゴリーを消した場合も）入れ直さない
   e) カテゴリー以外の項目（検索ワード・名前・オン/オフ・写真・updated_at）は変わらない
   f) 前の版の控え（SHA-256 だけ）でも、中身が同じまま1回は確認し直す
+  2026-12-09 追加（取り込み済みのモデルの検索ワードの更新）:
+  g) 仲間が検索ワードを変えていない（控えと同じ・控えが無くて空・前に配った検索ワードと同じ）→ 配布の検索ワードに入れ替わる
+  h) 仲間が変えた検索ワードはそのまま（控えも更新しない＝次の配布でも上書きしない）
+  i) 仲間が削除したモデルは復活しない・オン/オフ・写真・名前・相場・updated_at は変わらない
+  j) 新しい ID は今までどおり「探さない」で足され、控え（shared_words）が記録される
+  k) 昔の形（numbers / exclude）のデータも読める
 
   ./venv/bin/python tests/test_models_sync.py      # 成功なら "OK" と出る
 """
@@ -135,6 +141,101 @@ def test_new_entry_recorded():
         mm.save(reg)
         assert ms.import_shared(force=True)["category_filled"] == 0
         assert "category" not in _entries()[IDS[3]]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _words_setup():
+    """配布: 0〜4 に新しい検索ワード。仲間: 0 = 控えと同じ（変えていない）、1 = 控えと違う（変えた）、
+    2 = 控え無し・空、3 = 控え無し・前に配った検索ワード（昔の形 numbers/exclude）、4 = 控え無し・自分の言葉、5 = 削除済み、6 = 未取り込み"""
+    tmp, _ = _setup()
+    ids = [f"bbbbbbbbb{i}" for i in range(7)]
+    shared = ms.SHARED_DIR
+    src = {"format": "rieki-models", "v": 1, "entries": []}
+    for i, mid in enumerate(ids):
+        f = f"{mid}_0000000{i}.jpg"
+        with open(os.path.join(shared, "photos", f), "wb") as fh:
+            fh.write(b"\xff\xd8dummy")
+        se = {"id": mid, "brand": "タトラス", "name": f"モデル{i}", "query": "ダウン", "price": 30000,
+              "words": [f"タトラス 新ワード{i}", "LTA20A4581"], "photos": [{"file": f, "fp": "", "fp_version": ""}]}
+        if i == 3:
+            se["words_old"] = [["タトラス 旧ワード3", "LTA20A4581"]]
+        src["entries"].append(se)
+    with open(ms.SHARED_JSON, "w", encoding="utf-8") as fh:
+        json.dump(src, fh, ensure_ascii=False)
+
+    def local(i, **kw):
+        e = {"id": ids[i], "brand": "タトラス", "name": f"仲間の名前{i}", "query": "ダウン", "price": 25000,
+             "enabled": i % 2 == 0, "photos": [{"file": f"{ids[i]}_0000000{i}.jpg", "fp": "x", "fp_version": "2"}],
+             "created_at": "2026-12-01T10:00:00", "updated_at": "2026-12-02T10:00:00", "origin": "shared_models"}
+        e.update(kw)
+        return e
+    reg = {"version": 1,
+           "entries": [local(0, words=["タトラス 旧"]), local(1, words=["自分で変えた"]), local(2),
+                       local(3, words=["タトラス 旧ワード3"], numbers=["LTA20A4581"], exclude=["キッズ"]),
+                       local(4, words=["自分の言葉"])],
+           "shared_imported": ids[:6],
+           "shared_words": {ids[0]: ["タトラス 旧"], ids[1]: ["タトラス 旧"]}}
+    with open(mm.REG_PATH, "w", encoding="utf-8") as fh:
+        json.dump(reg, fh, ensure_ascii=False)
+    return tmp, ids, reg
+
+
+def test_words_update():
+    tmp, ids, before = _words_setup()
+    try:
+        r = ms.import_shared()
+        assert r["words_updated"] == 3 and r["added"] == 1, r
+        es = _entries()
+        new = lambda i: [f"タトラス 新ワード{i}", "LTA20A4581"]
+        assert es[ids[0]]["words"] == new(0)                          # g) 控えと同じ → 入れ替わる
+        assert es[ids[1]]["words"] == ["自分で変えた"]                 # h) 変えた → そのまま
+        assert es[ids[2]]["words"] == new(2)                          # g) 控え無し・空 → 入る
+        assert es[ids[3]]["words"] == new(3)                          # g)+k) 前に配った言葉（昔の形）→ 入れ替わる
+        assert "numbers" not in es[ids[3]] and "exclude" not in es[ids[3]]
+        assert es[ids[4]]["words"] == ["自分の言葉"]                   # h) 控え無し・自分の言葉 → そのまま
+        assert ids[5] not in es                                        # i) 削除済みは復活しない
+        assert es[ids[6]]["enabled"] is False and es[ids[6]]["words"] == new(6)   # j) 新しい ID はオフで足す
+        # i) 検索ワード以外は変わらない
+        for old in before["entries"]:
+            n, o = copy.deepcopy(es[old["id"]]), copy.deepcopy(old)
+            for k in ("words", "numbers", "exclude"):
+                n.pop(k, None)
+                o.pop(k, None)
+            assert n == o, (n, o)
+        sw = mm.load()["shared_words"]
+        assert sw[ids[0]] == new(0) and sw[ids[2]] == new(2) and sw[ids[6]] == new(6)
+        assert sw[ids[1]] == ["タトラス 旧"]                            # h) 変えたモデルの控えは更新しない
+        assert ids[4] not in sw and ids[5] not in sw
+        # 2回目: 中身が同じ → None。配布がまた変わったら、控えと同じものだけ入れ替わる
+        assert ms.import_shared() is None
+        reg = mm.load()
+        for e in reg["entries"]:
+            if e["id"] == ids[2]:
+                e["words"] = ["仲間があとで変えた"]
+        mm.save(reg)
+        src = json.load(open(ms.SHARED_JSON, encoding="utf-8"))
+        for se in src["entries"]:
+            se["words"] = ["さらに新しい"]
+        json.dump(src, open(ms.SHARED_JSON, "w", encoding="utf-8"), ensure_ascii=False)
+        r2 = ms.import_shared()
+        es = _entries()
+        assert es[ids[0]]["words"] == ["さらに新しい"] and es[ids[6]]["words"] == ["さらに新しい"]
+        assert es[ids[2]]["words"] == ["仲間があとで変えた"] and es[ids[1]]["words"] == ["自分で変えた"]
+        assert r2["words_updated"] == 3 and r2["added"] == 0, r2      # 0・3・6
+        assert ids[5] not in es
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_enabled_untouched():
+    tmp, ids, before = _words_setup()
+    try:
+        ms.import_shared()
+        es = _entries()
+        for old in before["entries"]:
+            assert es[old["id"]]["enabled"] == old["enabled"]
+            assert es[old["id"]]["photos"] == old["photos"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -7,6 +7,8 @@
 
 ・配るのは ブランド・モデル名・検索する言葉・相場・検索ワード/型番/除外ワード・写真（長辺 800px の JPEG）・写真の特徴量だけ。
   オン/オフ・登録日時・「違う」の記録（model_feedback.json）・共有の設定（model_share.json）などは入れない。
+・前に配った検索ワード（git の履歴の shared_models/models.json と今の shared_models/models.json）を `words_old` に入れる
+  （2026-12-09。仲間の Mac の models_sync が「仲間が検索ワードを変えていないか」を見分けるのに使う）。
 ・登録から消したモデルは shared_models からも消える（既に取り込んだ仲間の Mac からは消さない）。
 """
 
@@ -46,7 +48,48 @@ def _shrink(raw: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _key(words) -> tuple:
+    return tuple(str(x).strip().lower() for x in words if str(x).strip())
+
+
+def _old_words() -> dict[str, list[list[str]]]:
+    """前に配った検索ワード（ID → 言葉のリストのリスト。古い配布の型番は検索ワードの後ろに足した形＝仲間の Mac で移行した形）"""
+    blobs = []
+    try:
+        import subprocess
+        rel = "shared_models/models.json"
+        revs = subprocess.run(["git", "log", "--format=%H", "--", rel], cwd=BASE_DIR, capture_output=True,
+                              text=True, timeout=30).stdout.split()
+        for r in reversed(revs):
+            out = subprocess.run(["git", "show", f"{r}:{rel}"], cwd=BASE_DIR, capture_output=True, timeout=30)
+            if out.returncode == 0:
+                blobs.append(out.stdout)
+    except Exception:
+        pass
+    if os.path.isfile(OUT_JSON):
+        with open(OUT_JSON, "rb") as f:
+            blobs.append(f.read())
+    hist: dict[str, list[list[str]]] = {}
+    for b in blobs:
+        try:
+            src = json.loads(b.decode("utf-8"))
+        except Exception:
+            continue
+        for se in src.get("entries") or []:
+            if not isinstance(se, dict):
+                continue
+            lst = hist.setdefault(str(se.get("id") or ""), [])
+            cands = [ws for ws in (se.get("words_old") or []) if isinstance(ws, list)]
+            cands.append(model_match.merge_words(se.get("words"), se.get("numbers")))
+            for ws in cands:
+                ws = [str(x) for x in ws]
+                if ws and _key(ws) not in {_key(x) for x in lst}:
+                    lst.append(ws)
+    return hist
+
+
 def main() -> int:
+    hist = _old_words()
     data = model_match.load()
     entries, files = [], set()
     os.makedirs(OUT_PHOTOS, exist_ok=True)
@@ -87,6 +130,9 @@ def main() -> int:
         model_match.migrate_entry(e)     # 型番は検索ワードに入れ、除外ワードは配らない（2026-12-08）
         if e.get("words"):
             item["words"] = [str(x) for x in e["words"]]
+        old = [ws for ws in hist.get(e["id"], []) if _key(ws) != _key(item.get("words") or [])]
+        if old:
+            item["words_old"] = old[-20:]
         if e.get("category"):
             item["category"] = dict(e["category"])     # メルカリのカテゴリー（2026-12-04）
         item["photos"] = photos

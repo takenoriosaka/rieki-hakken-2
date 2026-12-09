@@ -7,6 +7,10 @@
 ・例外（2026-12-04）: 取り込み済みの ID でも、仲間のモデルにカテゴリー（category）が無く配布側にあるときだけ、カテゴリーを入れる。
   入れた（または配布で足した・仲間が既に設定していた）ID は `shared_category_filled` に記録し、1回だけにする
   （仲間が自分で設定したカテゴリーは上書きしない・後で消したものは入れ直さない・削除したモデルは復活させない・ほかの項目は変えない）。
+・例外（2026-12-09）: 取り込み済みの ID でも、仲間が検索ワード（words）を自分で変えていなければ、配布側の検索ワードに入れ替える。
+  取り込んだときの配布の検索ワードを `shared_words`（ID → 言葉のリスト）に控え、仲間の今の検索ワードがその控えと同じなら「変えていない」。
+  控えが無い（この仕組みより前に取り込んだ）ときは、仲間の検索ワードが空か、前に配った検索ワード（配布の `words_old`）のどれかと同じなら「変えていない」。
+  変えていたら仲間の検索ワードのまま（控えも更新しない）。オン/オフ・写真・名前・相場・カテゴリー・updated_at は変えない・削除したモデルは復活させない。
 ・足したモデルは「探さない」（enabled = false）から始まる。写真は model_photos/ にコピーする。
 ・写真の特徴量: 版（fp_version）が違う、またはこの Mac の Vision と長さが違うときは、この Mac で計算し直す。
   計算できなければ配られた特徴量をそのまま使う。
@@ -36,7 +40,7 @@ SHARED_PHOTOS = os.path.join(SHARED_DIR, "photos")
 STAMP_PATH = os.path.join(BASE_DIR, ".shared_models.sha256")
 FRIEND_MARK = os.path.join(BASE_DIR, ".rieki_friend_mode")
 # 取り込み方の版。上げると models.json が同じでも次の起動で1回確認し直す（2 = 取り込み済みのモデルにもカテゴリーを補う）
-SYNC_VERSION = "3"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08）
+SYNC_VERSION = "4"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08） / 4: 取り込み済みのモデルの検索ワードも更新（2026-12-09）
 _ID_RE = re.compile(r"[0-9a-f]{10}")
 _FILE_RE = re.compile(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg")
 
@@ -80,6 +84,11 @@ def _clean(se: dict) -> dict | None:
     v = _merge(words, numbers)[:30]
     if v:
         e["words"] = v
+    old = []
+    for ws in (se.get("words_old") or [])[:20]:
+        if isinstance(ws, list):
+            old.append([_str(x, 40) for x in ws if _str(x, 40)][:30])
+    e["words_old"] = old
     try:
         import categories
         c = categories.clean(se.get("category"))
@@ -89,6 +98,17 @@ def _clean(se: dict) -> dict | None:
         pass
     e["photos"] = photos
     return e
+
+
+def _wkey(words) -> tuple:
+    """検索ワードを比べる形（NFKC・空白をまとめる・大文字小文字を無視・空は除く。順番は見る）"""
+    import unicodedata
+    out = []
+    for w in words or []:
+        k = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(w or ""))).strip().lower()
+        if k:
+            out.append(k)
+    return tuple(out)
 
 
 def _has_category(v) -> bool:
@@ -161,6 +181,9 @@ def import_shared(force: bool = False) -> dict | None:
         filled = list(data.get("shared_category_filled") or [])
         filled_set = set(filled)
         cat_filled = 0
+        snap = data.get("shared_words")
+        snap = dict(snap) if isinstance(snap, dict) else {}
+        words_updated = 0
         new = []
         for raw in src.get("entries") or []:
             e = _clean(raw)
@@ -175,12 +198,30 @@ def import_shared(force: bool = False) -> dict | None:
                         cat_filled += 1
                     filled_set.add(e["id"])
                     filled.append(e["id"])
+                # 検索ワード: 仲間が変えていなければ配布の検索ワードに入れ替える（2026-12-09）
+                if local is not None:
+                    new_words = list(e.get("words") or [])
+                    cur = _wkey(local.get("words"))
+                    if isinstance(snap.get(e["id"]), list):
+                        unedited = cur == _wkey(snap[e["id"]])
+                    else:
+                        unedited = not cur or any(cur == _wkey(ws) for ws in e["words_old"])
+                    if cur == _wkey(new_words):
+                        snap[e["id"]] = new_words          # 既に同じ → 控えだけ合わせる
+                    elif unedited:
+                        if new_words:
+                            local["words"] = new_words
+                        else:
+                            local.pop("words", None)
+                        snap[e["id"]] = new_words
+                        words_updated += 1
                 continue
             seen.add(e["id"])
             imported.append(e["id"])
             if e["id"] in existing:      # 同じ ID が既にある（本人の Mac など）→ 足さない
                 continue
             new.append(e)
+            snap[e["id"]] = list(e.get("words") or [])
             if e.get("category") and e["id"] not in filled_set:
                 filled_set.add(e["id"])
                 filled.append(e["id"])
@@ -205,10 +246,13 @@ def import_shared(force: bool = False) -> dict | None:
         data["shared_imported"] = imported
         if filled:
             data["shared_category_filled"] = filled
+        if snap:
+            data["shared_words"] = snap
         model_match.save(data)
     with open(STAMP_PATH, "w", encoding="utf-8") as f:
         f.write(h + "\n")
-    return {"added": len(new), "refit": refit, "total": len(data["entries"]), "category_filled": cat_filled}
+    return {"added": len(new), "refit": refit, "total": len(data["entries"]), "category_filled": cat_filled,
+            "words_updated": words_updated}
 
 
 def run_auto(force: bool = False) -> None:
@@ -224,10 +268,12 @@ def run_auto(force: bool = False) -> None:
         return
     if r.get("category_filled"):
         print(f"登録モデル {r['category_filled']} 件にカテゴリーを入れました（カテゴリーが未設定だったもの）。")
+    if r.get("words_updated"):
+        print(f"登録モデル {r['words_updated']} 件の検索ワードを最新の配布に合わせました（自分で検索ワードを変えたモデルはそのままです）。")
     if r["added"]:
         print(f"登録モデルを {r['added']} 件追加しました（モデル登録 全{r['total']}件）。")
         print("  追加した分は「探さない」になっています。画面の「モデル登録」で探したいモデルをオンにしてください。")
-    elif not r.get("category_filled"):
+    elif not r.get("category_filled") and not r.get("words_updated"):
         print("登録モデルを確認しました（新しいモデルはありませんでした）。")
 
 

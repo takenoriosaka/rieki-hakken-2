@@ -42,6 +42,10 @@
   特徴量込み・オン/オフ・「違う」の記録・共有設定は入れない）→ `git add shared_models` → commit → push。
   仲間の Mac（.rieki_friend_mode）は app.py 起動時に `models_sync.run_auto` が新しい ID だけ追加（オフで開始・`shared_imported` に記録し、編集・削除したものは復活させない。特徴量は版や長さが違えばその Mac で計算し直す）。
   2026-12-04: 取り込み済みの ID でも仲間のモデルに category が無ければ配布側の category を1回だけ補う（`shared_category_filled` に記録。仲間の設定は上書きしない・後で消したら入れ直さない・ほかの項目は変えない）。
+  2026-12-09: 取り込み済みの ID でも、仲間が検索ワードを変えていなければ配布の検索ワードに入れ替える（SYNC_VERSION 4）。取り込んだ時の配布の検索ワードを
+  model_registry.json の `shared_words`（ID→言葉）に控え、仲間の今の言葉が控えと同じなら入れ替え・違えば仲間の言葉のまま（控えも変えない）。控えが無い（前に取り込んだ）ときは
+  空か、前に配った言葉（export_models が git 履歴＋今の models.json から各モデルに入れる `words_old`）と同じなら入れ替え。オン/オフ・写真・名前・相場・カテゴリー・updated_at は変えない・削除したものは復活しない。
+  覚えた除外ワード（model_learn）・「違う」の記録は配らない。
   控え .shared_models.sha256 は「SHA-256 v<SYNC_VERSION>」。取り込み方を変えたら models_sync.SYNC_VERSION を上げる（中身が同じでも次の起動で1回確認し直す）。テスト `tests/test_models_sync.py`。
 - 目的: フリーリサーチ・マイブランドは「ブランド×ジャンル」の全体相場で計算するので、モデルごとの値段の差が出ない。
   売れると分かっているモデルの **写真と相場（手入力）** を登録し、写真が同じ出品だけを、その相場で計算する。
