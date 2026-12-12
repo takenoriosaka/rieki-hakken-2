@@ -217,6 +217,7 @@ def download_photo(url: str) -> bytes | None:
 
 # ── 検索ワードのルール（ユーザー確定 2026-12-12） ─────────────────────
 # ブランド名必須 / 色は入れない / 「ムッシュ」「デカ」は入れない / ライン名（ブラックレーベル等）は入れる / 柄・細部は無理に入れない / 「ファー」不可
+# 追加（ユーザー確定 2026-12-12）: 性別（メンズ・レディース）と「ラインストーン」は入れない（性別はモデル名のカッコには入れてよい）
 
 _COLOR_WORDS = {
     "黒", "白", "赤", "青", "紺", "茶", "緑", "黄", "灰", "紫", "金", "銀", "桃", "橙",
@@ -232,6 +233,10 @@ _LINE_JOIN = [(re.compile(r"ブラック\s+レーベル"), "ブラックレー�
               (re.compile(r"ホワイト\s+レーベル"), "ホワイトレーベル"), (re.compile(r"BLACK\s+LABEL", re.I), "BLACK LABEL"),
               (re.compile(r"BLUE\s+LABEL", re.I), "BLUE LABEL")]
 _FUR_RE = re.compile(r"(?<!ロー)(?<!ソ)(?<!ゴル)ファー")
+_GENDER = r"(?:メンズ|レディース|レディス)"
+_GENDER_RE = re.compile(r"^(?:" + _GENDER + r"|MEN['’]?S|LADIES|LADY['’]?S|WOMEN['’]?S)(?:用|向け|物|もの)?$", re.I)
+_GENDER_AFFIX_RE = re.compile(r"^" + _GENDER + r"(?:用|向け|物)?(?=\S{2,})|(?<=\S{2})(?:用|向け)?" + _GENDER + r"$")
+_DECOR_RE = re.compile(r"ラインストーン(?:付き|付|入り|入)?")
 
 
 def _norm(s: str) -> str:
@@ -242,15 +247,23 @@ def _squash(s: str) -> str:
     return re.sub(r"[\s\-_.・･ー〜~&＆'’]", "", unicodedata.normalize("NFKC", str(s or "")).upper())
 
 
-def _drop_token(tok: str) -> str:
-    """ルールで外す言葉なら ''、「デカロゴ」のような言葉は デカ を外した形"""
+def _drop_token(tok: str, keep: set[str] | None = None) -> str:
+    """ルールで外す言葉なら ''、「デカロゴ」「ラインストーンロゴ」のような言葉は デカ・ラインストーン を外した形。
+    keep（ブランドのつづりを _squash した形）に当たる言葉はそのまま（メンズビギ のようなブランド名を守る）"""
     t = tok.strip("()（）[]［］「」")
     if not t:
         return ""
+    if keep and _squash(t) in keep:
+        return tok
     if "BLACK LABEL" in t.upper() or "レーベル" in t:
         return tok
-    if _COLOR_RE.match(t) or "ムッシュ" in t or _FUR_RE.search(t):
+    if _COLOR_RE.match(t) or "ムッシュ" in t or _FUR_RE.search(t) or _GENDER_RE.match(t):
         return ""
+    if _DECOR_RE.search(t) or _GENDER_AFFIX_RE.search(t):
+        t = _GENDER_AFFIX_RE.sub("", _DECOR_RE.sub("", t)).strip("・ ")
+        if len(t) < 2 or _GENDER_RE.match(t):
+            return ""
+        tok = t
     if t.startswith("デカ"):
         rest = t[2:]
         return rest if len(rest) >= 2 else ""
@@ -267,16 +280,18 @@ def brand_spellings(brand: str) -> list[str]:
 
 
 def clean_words(words, brand: str, spellings: list[str] | None = None, limit: int = 3) -> list[str]:
-    """AI が作った検索ワードをルールどおりに整える（色・ムッシュ・デカ・ファーを外し、ブランド名が無ければ頭に足す）"""
+    """AI が作った検索ワードをルールどおりに整える（色・ムッシュ・デカ・ファー・性別（メンズ/レディース）・ラインストーンを外し、
+    ブランド名が無ければ頭に足す。外した結果同じになった言葉は1つにまとめる）"""
     spell = [s for s in (spellings or brand_spellings(brand)) if s]
     sq_spell = [_squash(s) for s in spell if len(_squash(s)) >= 2]
+    keep = set(sq_spell)
     out, seen = [], set()
     for w in (words or []):
         s = _norm(w)
         for rx, rep in _LINE_JOIN:
             s = rx.sub(rep, s)
         s = re.sub(r"\b(BLACK|BLUE|WHITE) (LABEL)\b", "\\1\u00a0\\2", s, flags=re.I)   # 英字のライン名は1語のまま見る
-        toks = [x for x in (_drop_token(t) for t in s.split(" ")) if x]
+        toks = [x for x in (_drop_token(t, keep) for t in s.split(" ")) if x]
         s = " ".join(toks).replace("\u00a0", " ")
         if not s:
             continue
@@ -306,11 +321,11 @@ _AI_SCHEMA = {
 _AI_SYSTEM = """あなたは古着転売の仕入れリサーチの補助です。売れた商品の情報から、登録用の「モデル名」と、メルカリ等で同じ商品を探す「検索ワード」を作ります。
 モデル名: 「アイテム名(特徴・特徴)」の形。アイテム名は具体的な種類（ダウンコート、ステンカラーコート、テーラードジャケット、セットアップスーツ など）。カッコの中にライン名・素材・形・色など見分ける特徴を2〜3個。30文字以内。
 検索ワード: 2〜3個。それぞれ「ブランド名 + アイテム名」を基本に、モデルの愛称・ライン名（ブラックレーベル、ジョルジオ、エンポリオ等）・型番が分かれば入れる。英字のブランド名の版を1つ入れてもよい。
-検索ワードのルール: 必ずブランド名を入れる。色は入れない。「ムッシュ」「デカ」「ファー」は入れない。柄や細かい特徴は無理に入れない。1つ20文字くらいまで。
+検索ワードのルール: 必ずブランド名を入れる。色は入れない。性別（メンズ・レディース）は入れない（性別はモデル名のカッコに入れる）。「ムッシュ」「デカ」「ファー」は入れない。柄や細かい装飾（ラインストーン等）は入れない。1つ20文字くらいまで。
 JSON で答える。"""
 _AI_EXAMPLES = """例:
 入力: ブランド=バーバリー / ジャンル=コート / アイテム=ステンカラーコート / 性別=レディース / 商品名=バーバリーズ ステンカラーコート ベルト付き ベージュ
-出力: {"name": "ステンカラーコート(バーバリーズ・ベルト付き・レディース)", "words": ["バーバリーズ ステンカラーコート", "バーバリー ステンカラーコート レディース", "Burberrys ステンカラーコート"]}
+出力: {"name": "ステンカラーコート(バーバリーズ・ベルト付き・レディース)", "words": ["バーバリーズ ステンカラーコート", "バーバリー ステンカラーコート", "Burberrys ステンカラーコート"]}
 入力: ブランド=タトラス / ジャンル=ダウン・中綿 / アイテム=ダウンコート / 商品名=TATRAS ポリテアマ 黒 ダウンコート
 出力: {"name": "ダウンコート(ポリテアマ)", "words": ["タトラス ポリテアマ", "TATRAS POLITEAMA"]}
 入力: ブランド=モンクレール / ジャンル=トップス / アイテム=ニット / 商品名=モンクレール デカロゴ ニット 白

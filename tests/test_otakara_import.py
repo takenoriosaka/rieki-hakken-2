@@ -3,6 +3,7 @@
   a) HGETALL の平らな配列を {id: 投稿} に直す
   b) 2026-12-06（JST）以降の投稿だけ・取り込み済み/重複/販売価格なしは飛ばす（時刻つきは JST の日付で見る）
   c) 検索ワードのルール: ブランド名必須・色なし・ムッシュ/デカ/ファーなし（ローファーは可）・ライン名（ブラックレーベル）は残す
+     ・性別（メンズ/レディース）とラインストーンは入れない（モデル名のカッコの性別は残す。2026-12-12）
   d) 取り込み: 探すオフ・相場＝販売価格・写真は売れた商品→仕入れの順・取り込み済みを記録して二重に作らない・控えを作る・写真なしでも登録
   e) 読み取り以外のコマンド・rieki: 以外のキーは送らない／設定ファイルの読み方・仲間の Mac では出さない
 
@@ -77,6 +78,30 @@ def test_clean_words():
     assert w == ["バーバリー ステンカラーコート", "バーバリー a", "バーバリー b"], w
     assert oi.clean_words(["BURBERRY BLACK LABEL ジャケット"], "バーバリー", sp) == ["BURBERRY BLACK LABEL ジャケット"]
     print("  ok test_clean_words")
+
+
+def test_clean_words_gender_decor():
+    """性別（メンズ/レディース）と「ラインストーン」は検索ワードに入れない（2026-12-12）。外して同じになったら1つにまとめる"""
+    mc = ["モンクレール", "MONCLER"]
+    w = oi.clean_words(["モンクレール リブニット帽", "MONCLER ニット帽 レディース", "モンクレール ラインストーン ニット帽"], "モンクレール", mc)
+    assert w == ["モンクレール リブニット帽", "MONCLER ニット帽", "モンクレール ニット帽"], w
+    w = oi.clean_words(["モンクレール エドワード", "MONCLER エドワード", "モンクレール ダウンジャケット メンズ"], "モンクレール", mc)
+    assert w == ["モンクレール エドワード", "MONCLER エドワード", "モンクレール ダウンジャケット"], w
+    # 重複はまとめる・くっついた形（ラインストーンロゴ・メンズダウン）・英字（MEN'S / LADIES）も外す
+    w = oi.clean_words(["モンクレール ニット帽 レディース", "モンクレール ラインストーン ニット帽", "モンクレール ラインストーンロゴ キャップ"], "モンクレール", mc)
+    assert w == ["モンクレール ニット帽", "モンクレール ロゴ キャップ"], w
+    w = oi.clean_words(["モンクレール メンズダウン", "MONCLER MEN'S ダウン", "MONCLER LADIES ベスト", "モンクレール ラインストーン付き"], "モンクレール", mc)
+    assert w == ["モンクレール ダウン", "MONCLER ダウン", "MONCLER ベスト"], w
+    # 性別の言葉だけになったら捨てる
+    assert oi.clean_words(["モンクレール メンズ", "モンクレール レディース"], "モンクレール", mc) == []
+    # ブランド名そのもの（メンズビギ）は守る
+    assert oi.clean_words(["メンズビギ ジャケット"], "メンズビギ", ["メンズビギ", "MEN'S BIGI"]) == ["メンズビギ ジャケット"]
+    # 性別はモデル名のカッコには入れてよい（build_fields）
+    f = oi.build_fields({"brand": "モンクレール", "genre": "ダウンジャケット", "gender": "メンズ", "salePrice": 61500},
+                        {"name": "ダウンジャケット(エドワード)", "words": ["モンクレール ダウンジャケット メンズ", "MONCLER エドワード"]})
+    assert f["name"] == "ダウンジャケット(エドワード・メンズ)", f["name"]
+    assert f["words"] == ["モンクレール ダウンジャケット", "MONCLER エドワード"], f["words"]
+    print("  ok test_clean_words_gender_decor")
 
 
 def test_build_fields():
@@ -178,6 +203,7 @@ if __name__ == "__main__":
         test_hash_to_map()
         test_select_targets()
         test_clean_words()
+        test_clean_words_gender_decor()
         test_build_fields()
         test_run(tmp)
         test_read_only_and_config(tmp)
