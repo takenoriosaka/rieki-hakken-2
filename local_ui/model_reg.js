@@ -188,6 +188,7 @@ function mrRender() {
     return;
   }
   $('mrUnavailable').hidden = !!MR.available;
+  $('mrOtakara').hidden = !MR.otakara;
   const es = mrEntries();
   const brands = [...new Set([...es.map(e => e.brand), ...(((OPTIONS && OPTIONS.free) || {}).brands || []).map(b => (b && b.name) || b)])].filter(b => typeof b === 'string');
   $('mrBrandList').innerHTML = brands.slice(0, 500).map(b => `<option value="${esc(b)}"></option>`).join('');
@@ -421,6 +422,31 @@ mrPhotoInput.addEventListener('change', async () => {
   mrRender();
 });
 
+// ── お宝図鑑から取り込む（本人の Mac だけ。otakara_import.py / POST /api/models/otakara）──────────
+async function mrOtakaraImport() {
+  if (mr.busy) return;
+  mr.busy = true;
+  const btn = $('mrOtakaraBtn'), msg = $('mrOtakaraMsg');
+  btn.disabled = true;
+  msg.classList.remove('warn');
+  msg.textContent = '取り込み中…（1件 10〜20秒ほど）';
+  $('mrOtakaraResult').innerHTML = '';
+  const data = await mrApi('POST', '/api/models/otakara');
+  mr.busy = false;
+  btn.disabled = false;
+  if (!data.ok) { msg.classList.add('warn'); msg.textContent = data.error || '取り込めませんでした'; return; }
+  const r = data.result || {};
+  const made = r.created || [], fail = r.failed || [], skip = (r.skipped || []).filter(s => s.reason !== '取り込み済み');
+  msg.textContent = made.length ? `${made.length}件のモデルを登録しました（「探さない」で登録。確認してから「探す」にしてください）`
+    : `新しく取り込む投稿はありませんでした（${String(r.since || '').replace(/-/g, '/')} 以降の投稿が対象）`;
+  const row = c => `<li><b>${esc(c.brand)}</b> ${esc(c.name)}　相場 ${yen(c.price)}　写真 ${c.photo ? esc(c.photo) : 'なし'}<br><small>検索ワード：${esc((c.words || []).join('、') || 'なし')}${c.by_ai ? '' : '（AI が使えず、ジャンルから作りました）'}</small></li>`;
+  $('mrOtakaraResult').innerHTML =
+    (made.length ? `<ul class="mr-otakara-list">${made.map(row).join('')}</ul>` : '') +
+    (fail.length ? `<div class="hint warn">登録できなかった投稿：${fail.map(f => `${esc(f.brand)}（${esc(f.error)}）`).join('、')}</div>` : '') +
+    (skip.length ? `<div class="hint">飛ばした投稿：${skip.map(s => `${esc(s.brand)}（${esc(s.reason)}）`).join('、')}</div>` : '');
+  mrRender();
+}
+
 $('modelView').addEventListener('click', async e => {
   const t = e.target.closest('button');
   if (!t) return;
@@ -428,6 +454,7 @@ $('modelView').addEventListener('click', async e => {
   if (t.id === 'mrPick') { $('mrFiles').click(); return; }
   if (t.id === 'mrAddBtn') { mrAdd(); return; }
   if (t.id === 'mrFetchBtn') { mrFetchUrl(); return; }
+  if (t.id === 'mrOtakaraBtn') { mrOtakaraImport(); return; }
   if (ds.mrPick !== undefined) { const p = mr.picks[Number(ds.mrPick)]; if (p) p.on = !p.on; mrRenderPicks(); return; }
   if (ds.mrUnpick !== undefined) { mr.files.splice(Number(ds.mrUnpick), 1); mrRenderPreviews(); return; }
   if (ds.mrAll) { await mrApi('POST', '/api/models/toggle', { enabled: ds.mrAll === 'on' }); mrRender(); return; }

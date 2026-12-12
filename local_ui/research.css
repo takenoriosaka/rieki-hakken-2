@@ -777,3 +777,8 @@ a.tile-best:hover { box-shadow: var(--shadow-hover); }
 .mr-ex .mr-learn-x { top: 6px; right: 6px; }
 .mr-ex .cmp-img.noimg { height: 110px; width: 100%; display: flex; align-items: center; justify-content: center; }
 .mr-ex > div { line-height: 1.4; }
+
+/* お宝図鑑から取り込む（本人の Mac だけ） */
+.mr-otakara { margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mr-otakara #mrOtakaraResult { flex-basis: 100%; }
+.mr-otakara-list { margin: 4px 0 0; padding-left: 20px; line-height: 1.6; }

@@ -44,6 +44,7 @@ import local_inspector   # noqa: E402
 import mercari_query     # noqa: E402
 import model_match       # noqa: E402
 import model_share       # noqa: E402
+import otakara_import    # noqa: E402
 import ocr_reader        # noqa: E402
 import photo_reader      # noqa: E402
 
@@ -1267,6 +1268,7 @@ _MODEL_UPLOAD_MAX = 15 * 1024 * 1024   # 写真1枚の上限
 def _models_view() -> dict:
     v = model_match.view()
     v["share"] = model_share.status()
+    v["otakara"] = otakara_import.enabled()   # お宝図鑑から取り込む（読み取り設定がある本人の Mac だけ）
     return v
 
 
@@ -1339,6 +1341,21 @@ def api_models_share():
         traceback.print_exc()
         return jsonify({"ok": False, "error": f"共有の処理に失敗しました（{type(ex).__name__}）", "models": _models_view()}), 500
     return _model_ok({"stat": stat})
+
+
+@app.post("/api/models/otakara")
+def api_models_otakara():
+    """お宝図鑑の投稿（otakara_import.SINCE 以降・未取り込み）からモデルを作る（探すオフ）。押したときだけ動く"""
+    if not otakara_import.enabled():
+        return jsonify({"ok": False, "error": "お宝図鑑の読み取り設定がありません"}), 400
+    try:
+        res = otakara_import.run(push=lambda mid: model_share.push(mid, "登録"))
+    except RuntimeError as ex:
+        return jsonify({"ok": False, "error": str(ex)}), 400
+    except Exception as ex:
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": f"お宝図鑑から取り込めませんでした（{type(ex).__name__}）"}), 502
+    return _model_ok({"result": res})
 
 
 @app.post("/api/models")

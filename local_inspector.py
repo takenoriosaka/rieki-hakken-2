@@ -200,7 +200,7 @@ def prepare_image(data: bytes, max_edge: int) -> str | None:
 
 
 def chat(prompt: str, images_b64: list[str], schema: dict, model: str | None = None,
-         timeout: float = 180.0, system: str = "") -> dict | None:
+         timeout: float = 180.0, system: str = "", num_predict: int = 120) -> dict | None:
     """Ollama の /api/chat を1回呼び、構造化出力（JSON）を dict で返す。エラーなら None。
     指示は system に入れると写真が変わっても使い回され（前置きのキャッシュ）、1枚あたり1秒ほど速い"""
     import requests
@@ -212,7 +212,7 @@ def chat(prompt: str, images_b64: list[str], schema: dict, model: str | None = N
         "format": schema,
         "stream": False,
         "keep_alive": "10m",
-        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 120},
+        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": num_predict},
     }
     try:
         resp = requests.post(OLLAMA_URL + "/api/chat", json=body, timeout=timeout)

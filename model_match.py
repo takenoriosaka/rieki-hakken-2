@@ -363,9 +363,10 @@ def _add_photo(entry: dict, raw: bytes) -> None:
     entry["photos"].append({"file": name, "fp": base64.b64encode(_pack(fp)).decode("ascii"), "fp_version": FP_VERSION})
 
 
-def add_entry(fields: dict, photos: list[bytes]) -> dict:
-    """モデルを登録する。fields: brand / name / query / price（任意で words = 検索ワード。型番も検索ワードに入れる）。photos: 写真のバイト列（1枚以上）"""
-    if not photos:
+def add_entry(fields: dict, photos: list[bytes], allow_no_photo: bool = False) -> dict:
+    """モデルを登録する。fields: brand / name / query / price（任意で words = 検索ワード。型番も検索ワードに入れる・enabled）。
+    photos: 写真のバイト列（1枚以上。allow_no_photo=True＝お宝図鑑の取り込みで写真が取れなかったときだけ 0枚でも可）"""
+    if not photos and not allow_no_photo:
         raise ValueError("写真を1枚以上選んでください")
     entry = {
         "id": uuid.uuid4().hex[:10],
@@ -373,7 +374,7 @@ def add_entry(fields: dict, photos: list[bytes]) -> dict:
         "name": _text(fields.get("name"), "モデル名", True),
         "query": _text(fields.get("query"), "検索する言葉", False),
         "price": _price(fields.get("price")),
-        "enabled": True,
+        "enabled": bool(fields.get("enabled", True)),
         "photos": [],
         "created_at": _now(),
         "updated_at": _now(),

@@ -165,6 +165,17 @@
 - 限界（2026-11-26 にサンローランのクラッチ・トートで確認）: 同じ柄・同じ色の **形違い**（ジラフ柄のポーチ等）は 0.80 を超えることがある。
   登録写真を増やす（角度違い・色違い）と拾いやすくなるが、形違いの見分けは目での確認が必要。出品の2枚目以降の写真は見ていない。
 
+## お宝図鑑から取り込む（2026-12-12、ブランチ feature/otakara-import。オーナー専用）
+- `otakara_import.py`、API `POST /api/models/otakara`、画面はモデル登録の「📥 お宝図鑑から取り込む」（押したときだけ動く）。テスト `tests/test_otakara_import.py`。
+- お宝図鑑（~/program/rieki-shohin-share）の Upstash Redis のハッシュ `rieki:posts` を **読み取り専用トークン**で HGETALL するだけ（`_READ_COMMANDS` 以外・`rieki:` 以外のキーは送らない）。
+  設定は `.env.otakara`（git 管理外＝.gitignore の `.env.*`。`KV_REST_API_URL` と `KV_REST_API_READ_ONLY_TOKEN`。書き込みできるトークンは読まない）。
+  無い Mac・`.rieki_friend_mode` の Mac ではボタンを出さない。
+- 対象は postedAt（JST の日付）が `SINCE`=2026-12-06 以降。取り込んだ投稿 ID は model_registry.json の `otakara_imported`（投稿ID→{model_id, at}）。モデルを消しても入れ直さない。
+  重複（duplicateOf）・販売価格なしは飛ばす。
+- 投稿1件→モデル1件（探すオフ）: ブランド＝投稿、相場＝販売価格、写真＝売れた商品→仕入れ→その他（Gyazo は oEmbed で直リンクに）。写真が取れなければ写真なしで登録（`add_entry(allow_no_photo=True)`）。
+  モデル名・検索ワード＝Mac 内 AI（local_inspector.chat、Ollama qwen3-vl・無料）→ `clean_words`（ブランド名必須・色なし・ムッシュ/デカ/ファーなし〔ローファーは可〕・ライン名は残す・3個まで）。
+  性別（メンズ/レディース）はモデル名のカッコに足す。AI が使えなければ「ブランド＋ジャンル」。書き込む前に model_registry.json.bak-<日時>-otakara。
+
 ## プロジェクト概要
 ヤフオク・メルカリ・セカストから転売案件を自動スキャンし、Webダッシュボードで確認するPythonツール。
 （旧: メールで生徒に配信する仕組みだったが、ダッシュボード確認に一本化。メール配信機能は撤去済み）
