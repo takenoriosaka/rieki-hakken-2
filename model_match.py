@@ -739,7 +739,7 @@ _YEAR_NUMBER_RE = re.compile(r"([A-Z])([A-Z]{1,4})(\d{2})([AS])(\d{3,5})")
 # 2026-12-09: アイテムの種類（スーツ・トレンチコート・ワンピース…）・色・柄・素材・付属の言葉も「決め手の言葉」（B）にしない
 #   （ヤフオク53件のリサーチで B 1,470件のほとんどが「スーツ」「ステンカラーコート」などの一般的な言葉だけで B になっていた）。
 #   決め手になるのはモデル・ライン固有の名前だけ（AGORDO・ポリテアマ・ディオニシオ・ブルガリ・ラグソール・G9・グッチシマ・ボルデュック…）。
-#   カシミヤ/カシミア はカシミヤ100%のモデル（グッチ・アルマーニ）で値段を決める言葉なので、ここには入れない（決め手のまま）。
+#   2026-12-15: カシミヤ/カシミア（CASHMERE）はどのモデルでも一般的な言葉（モデル名ではない。カシミヤ100%のモデルでも決め手にしない）。
 _GENERIC_WORDS = {
     # 種類（アウター）
     "ダウン", "ダウンジャケット", "ダウンコート", "ダウンベスト", "ダウンパーカー", "ジャケット", "コート", "アウター", "ブルゾン",
@@ -793,13 +793,10 @@ _GENERIC_WORDS = {
     # 素材
     "牛革", "羊革", "豚革", "馬革", "本革", "ラムスキン", "カウレザー", "ゴートレザー", "ベロア", "ベルベット", "ラフィア",
     "リネン", "デニム", "キャンバス", "アルパカ", "アンゴラ",
+    "カシミヤ", "カシミア", "CASHMERE",   # 2026-12-15: どのモデルでも決め手にしない（モデル名ではない）
     # 別ライン
     "ジャンニ", "GIANNI", "ウーマン", "WOMAN", "クレストブリッジ", "CRESTBRIDGE",
 }
-# カシミヤ/カシミア はモデル名に「カシミヤ100%」とあるモデル（グッチ・アルマーニのカシミヤ100%）だけ決め手にする。
-# カシミヤ混のモデル（ディオール ムッシュ・グッチ スーツ・ポールスミス パンツスーツ…）では一般的な言葉（2026-12-09）
-_CASHMERE_WORDS = ("カシミヤ", "カシミア")
-_CASHMERE_100_RE = re.compile(r"カシミ[ヤア]\s*100")
 # 一般的な言葉を除いたあとに残っても意味のない字（「モヘヤ混」の混、「花柄切替」の柄 等）
 _FILLER_RE = re.compile(r"[混柄製系付用丈ズ]|つき|入り|\d+%|%|\d+")
 
@@ -1082,11 +1079,7 @@ def name_terms(e: dict, brand: str) -> list[str]:
     brand_words = {_squash(b) for b in names}
     brand_res = _brand_phrase_res(names)
     gsorted = _generic_sorted()
-    generic_set = set(_GENERIC_SQ)
-    if not _CASHMERE_100_RE.search(unicodedata.normalize("NFKC", e.get("name", ""))):
-        # カシミヤ100% でないモデルでは カシミヤ/カシミア も一般的な言葉（2026-12-09）
-        generic_set |= {_squash(c) for c in _CASHMERE_WORDS}
-        gsorted = sorted(generic_set, key=len, reverse=True)
+    generic_set = _GENERIC_SQ
     num_pats = number_patterns(entry_numbers(e))
     out = []
     for i, w in enumerate([e.get("name", "")] + list(e.get("words") or [])):
