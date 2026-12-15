@@ -979,6 +979,8 @@ class Term(str):
         obj = super().__new__(cls, key)
         obj.display = display or key
         obj.rx = None
+        obj.rx_bare = None          # ブランド名の直後に書いた短い言葉の照合用（前の境目を見ない。2026-12-15）
+        obj.brand_prefixes = ()     # そのモデルのブランド名のつづり（_squash 済み）
         return obj
 
 
@@ -1046,6 +1048,22 @@ def _short_rx(sq: str) -> re.Pattern | None:
     return None
 
 
+def _short_bare_rx(sq: str) -> re.Pattern | None:
+    """カタカナ2文字の短い言葉の、前の境目を見ない正規表現（ブランド名の直後に続けて書いたとき用: グッチシマ。2026-12-15）"""
+    if len(sq) == 2 and re.fullmatch(rf"[{_KATA}]+", sq):
+        return re.compile("ー?".join(re.escape(c) for c in sq) + "ー?")
+    return None
+
+
+def _after_brand(n: str, start: int, prefixes) -> bool:
+    """n[start:] の直前がブランド名のつづりか（空白をはさまず続けて書いたとき: グッチシマ・GUCCIシマ・タトラスチマ。
+    中黒・ハイフン・長音は無視＝グッチ・シマ も可）"""
+    if not prefixes or start <= 0 or n[start - 1].isspace():
+        return False
+    before = _squash(n[max(0, start - 40):start])
+    return any(before.endswith(b) for b in prefixes)
+
+
 def _short_ok(n: str, end: int) -> bool:
     """短い言葉の後ろ: カタカナが続かない（チマチマ・ラグジュアリーは不可）か、一般的な言葉が続く（ラグブーツ・チマダウン は可）"""
     if end >= len(n) or not re.match(rf"[{_KATA}]", n[end]):
@@ -1089,6 +1107,10 @@ def name_terms(e: dict, brand: str) -> list[str]:
             if sq not in out:
                 t = Term(sq, _term_disp(part))
                 t.rx = short
+                bare = _short_bare_rx(sq) if short is not None else None
+                if bare is not None:   # ブランド名の直後に続けて書いた短い言葉は前後の境目を見ない（グッチシマダークブラウン。2026-12-15）
+                    t.rx_bare = bare
+                    t.brand_prefixes = tuple(sorted({b for b in brand_words if len(b) >= 2}, key=len, reverse=True))
                 out.append(t)
     return out
 
@@ -1106,6 +1128,12 @@ def match_name(text: str, terms: list[str]) -> str:
             for m in rx.finditer(n):
                 if _short_ok(n, m.end()):
                     return term_display(w)
+            bare = getattr(w, "rx_bare", None)
+            prefixes = getattr(w, "brand_prefixes", ())
+            if bare is not None and prefixes:
+                for m in bare.finditer(n):
+                    if _after_brand(n, m.start(), prefixes):
+                        return term_display(w)
         elif w in t:
             return term_display(w)
     return ""
