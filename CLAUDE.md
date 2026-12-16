@@ -105,6 +105,10 @@
 - **2026-12-15: カシミヤ/カシミアはどのモデルでも一般的な言葉（決め手にしない）**: ユーザー「モデル名ではない」。カシミヤ100% のモデルだけ カシミヤ を決め手にしていた例外（`_CASHMERE_100_RE`・`_CASHMERE_WORDS`）を削除し、
   `_GENERIC_WORDS`（素材）に カシミヤ・カシミア・CASHMERE を足した。「カシミヤ100%」も 100%/% が意味のない字なので決め手にならない（アルマーニ テーラードジャケット(カシミヤ100%・茶) f474c2adf5 → 決め手なし＝C だけ）。
   検索ワード・検索は変えていない。登録110件中この1件だけ決め手の言葉が変わった。テスト `tests/test_brand_own_spelling.py`（test_cashmere）。
+- **2026-12-16: ヤフオクに混ざる Yahoo!フリマ出品の説明文・写真の取得間隔を1秒に・フリマの 429 を1回再試行**: ヤフオクだけで109件リサーチしたら「[Yahoo!フリマ] 説明文取得エラー … 429」が489件（フリマ出品 約675件中）。ヤフオクの検索結果に混ざるフリマ出品（source は yahoo_auctions のまま）を
+  ヤフオクの間隔0秒で連続取得していたため。`main._wait_turn`: URL が paypayfleamarket.yahoo.co.jp なら source に関係なく yahoo_flea の間隔（1秒・前回のフリマ取得から）、ヤフオク本体は今までどおり0秒（間隔はフリマとヤフオクで別々）。
+  説明文（`fetch_descriptions`・`_scan_keywords` の説明文ループ・`free_research._fetch_descriptions`）と写真URL（`_get_image_urls`）の全ループで使う。`yahoo_flea_market.get_description` は 429 なら10秒待って1回だけ再試行（`_get_item_page`）、
+  連続3回失敗（`_GIVE_UP_AFTER`）で以降は再試行しない・成功でリセット・スキャン開始時に `reset_retry_state()`。テスト `tests/test_flea_interval.py`。
 - **2026-12-08: 一致した言葉の表示を書いたままの形に**: `name_terms` の要素は `Term`（値は照合用の _squash 済みの形＝照合は今までどおり、`.display` は NFKC・長音そのまま・前後のカッコ除去）。`match_name`/`classify` は表示の形（ロングブーツ）を返す（以前は「ロングブツ」が画面に出ていた）。前の版で保存した結果（カードの一致の言葉・ログの「モデル名として見る言葉」）は app の `_fix_matched` / `_fix_logs`（起動時の last_result 読み込み・履歴）で直す。テスト `tests/test_term_display.py`。
 - **検索ワード・型番で探す（2026-11-30。型番・除外ワードの欄は 2026-12-08 に削除＝上）**: 登録に任意の `words`（検索ワード）・`numbers`（型番。年式違いもまとめて）・`exclude`（除外ワード）。
   画面は登録フォームと編集に3つの欄（「、」か改行区切り）。どれかがあるモデルは1モデル1組で `_scan_words`: 検索ワード＋型番（末尾 -D を除いた形）で

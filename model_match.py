@@ -1311,6 +1311,7 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     local_inspector.reset_session(settings)
     analyzer.set_photo_check(photo_reader.condition_enabled() or local_inspector.enabled())
     yahoo_auctions.reset_retry_state()
+    yahoo_flea_market.reset_retry_state()
     for mod in (yahoo_auctions, mercari_scraper, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping, rakuten):
         mod._image_urls.clear()
     yahoo_shopping._descriptions.clear()

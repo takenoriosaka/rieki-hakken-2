@@ -1013,6 +1013,7 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     analyzer.set_photo_check(photo_reader.condition_enabled() or local_inspector.enabled())
     from scrapers import yahoo_auctions, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping, rakuten
     yahoo_auctions.reset_retry_state()
+    yahoo_flea_market.reset_retry_state()
     for mod in (yahoo_auctions, mercari_scraper, vector_park, trefac_fashion, rakuma, yahoo_flea_market, yahoo_shopping, rakuten):
         mod._image_urls.clear()
     yahoo_shopping._descriptions.clear()
@@ -1346,12 +1347,10 @@ def _fetch_descriptions(items: list, page, should_stop, scan_main) -> dict[str, 
             break
         if it.source not in scan_main.DESCRIPTION_FETCHERS or it.url in descs or it.url in fetched:
             continue
-        fn, interval = scan_main.DESCRIPTION_FETCHERS[it.source]
-        wait = last.get(it.source, 0) + interval - time.time()
-        if wait > 0:
-            time.sleep(wait)
+        fn = scan_main.DESCRIPTION_FETCHERS[it.source][0]
+        key = scan_main._wait_turn(last, it.source, it.url, scan_main.DESCRIPTION_FETCHERS)
         d = fn(it.url)
-        last[it.source] = time.time()
+        last[key] = time.time()
         stats["desc_fetched"] += 1
         if d is not None:
             fetched[it.url] = d

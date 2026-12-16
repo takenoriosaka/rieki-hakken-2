@@ -64,6 +64,23 @@ IMAGE_FETCHERS = {
     "rakuten":        (rakuten.get_image_urls, 0),   # 検索結果で控えた写真（商品ページは読まない）
 }
 
+# Yahoo!フリマの商品ページを取るときの間隔の単位。ヤフオクの検索結果に混ざる Yahoo!フリマ出品（source は
+# yahoo_auctions のまま）も、URL が paypayfleamarket.yahoo.co.jp ならフリマとして yahoo_flea の間隔（1秒）を空ける
+# （2026-12-16。以前はヤフオクの0秒で連続取得し、フリマから 429 が大量に返っていた）。ヤフオク本体の URL は今までどおり0秒。
+_FLEA_KEY = "yahoo_flea"
+
+
+def _wait_turn(last: dict, source: str, url: str, fetchers: dict) -> str:
+    """前回の取得から仕入れ先ごとの間隔（fetchers の秒数）が空くまで待ち、間隔を数える単位（last のキー）を返す。
+    呼び出し側は取得後に last[返り値] = time.time() とする"""
+    key = _FLEA_KEY if yahoo_flea_market.is_item_url(yahoo_auctions.to_item_url(url)) else source
+    interval = fetchers.get(key, fetchers[source])[1]
+    wait = last.get(key, 0) + interval - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    return key
+
+
 # スキャン統計（説明文。相場取得の統計は analyzer.stats、写真読み取りの統計は photo_reader.stats）
 _stats = {"desc_fetched": 0, "desc_cached": 0}
 
@@ -182,6 +199,7 @@ def scan(
     started = time.time()
     analyzer.reset_session()
     yahoo_auctions.reset_retry_state()
+    yahoo_flea_market.reset_retry_state()
     for k in _stats:
         _stats[k] = 0
     photo_reader.reset_session(settings)
@@ -245,12 +263,10 @@ def fetch_descriptions(items: list, page, should_stop=None) -> dict[str, str]:
             break
         if it.source not in DESCRIPTION_FETCHERS or it.url in descs or it.url in fetched:
             continue
-        fn, interval = DESCRIPTION_FETCHERS[it.source]
-        wait = last.get(it.source, 0) + interval - time.time()
-        if wait > 0:
-            time.sleep(wait)
+        fn = DESCRIPTION_FETCHERS[it.source][0]
+        key = _wait_turn(last, it.source, it.url, DESCRIPTION_FETCHERS)
         d = fn(it.url)
-        last[it.source] = time.time()
+        last[key] = time.time()
         _stats["desc_fetched"] += 1
         if d is not None:
             fetched[it.url] = d
@@ -576,7 +592,7 @@ def _scan_keywords(
                     # 説明文なし('')も記録する。ページ取得エラーの URL は含まれないので次回再取得
                     fetched.update(got)
 
-                last_fetch: dict[str, float] = {}   # source → 前回取得時刻（取得間隔の確保用）
+                last_fetch: dict[str, float] = {}   # source（フリマの URL は yahoo_flea）→ 前回取得時刻（取得間隔の確保用）
                 for it in pending:
                     if should_stop and should_stop():
                         stopped = True
@@ -585,12 +601,10 @@ def _scan_keywords(
                         continue
                     if it.url in fetched:
                         continue  # 同じ出品が重複していても取得は1回
-                    get_description, interval = DESCRIPTION_FETCHERS[it.source]
-                    wait = last_fetch.get(it.source, 0) + interval - time.time()
-                    if wait > 0:
-                        time.sleep(wait)
+                    get_description = DESCRIPTION_FETCHERS[it.source][0]
+                    key = _wait_turn(last_fetch, it.source, it.url, DESCRIPTION_FETCHERS)
                     desc = get_description(it.url)
-                    last_fetch[it.source] = time.time()
+                    last_fetch[key] = time.time()
                     _stats["desc_fetched"] += 1
                     if desc is not None:
                         fetched[it.url] = desc
@@ -963,16 +977,14 @@ def _get_image_urls(items: list, page) -> dict[str, list[str] | None]:
     mercari_urls = [it.url for it in items if it.source == "mercari_cheap"]
     if mercari_urls:
         out.update(mercari_scraper.get_image_urls(page, mercari_urls))
-    last_fetch: dict[str, float] = {}   # source → 前回取得時刻（取得間隔の確保用）
+    last_fetch: dict[str, float] = {}   # source（フリマの URL は yahoo_flea）→ 前回取得時刻（取得間隔の確保用）
     for it in items:
         if it.source not in IMAGE_FETCHERS or it.url in out:
             continue
-        get_image_urls, interval = IMAGE_FETCHERS[it.source]
-        wait = last_fetch.get(it.source, 0) + interval - time.time()
-        if wait > 0:
-            time.sleep(wait)
+        get_image_urls = IMAGE_FETCHERS[it.source][0]
+        key = _wait_turn(last_fetch, it.source, it.url, IMAGE_FETCHERS)
         out[it.url] = get_image_urls(it.url)
-        last_fetch[it.source] = time.time()
+        last_fetch[key] = time.time()
     return out
 
 

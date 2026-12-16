@@ -104,6 +104,35 @@ def get_cheap_listings(
         return []
 
 
+# 説明文の取得で 429（混雑）が返ったら _RETRY_WAIT 秒待って1回だけ再試行する（2026-12-16）。
+# 再試行しても 429 の失敗が連続 _GIVE_UP_AFTER 回続いたら、以降は再試行しない（毎回10秒待ち続けないように）。
+# 1回でも取得できたらリセット。スキャン開始時にも reset_retry_state() でリセットする（yahoo_auctions._get と同じ考え方）。
+_RETRY_WAIT = 10
+_GIVE_UP_AFTER = 3
+_consecutive_429 = 0
+
+
+def reset_retry_state() -> None:
+    """スキャン開始時に呼ぶ（前回スキャンで再試行を打ち切った状態を持ち越さない）。"""
+    global _consecutive_429
+    _consecutive_429 = 0
+
+
+def _get_item_page(url: str) -> requests.Response:
+    """商品ページを GET する。429 なら（打ち切り中でなければ）_RETRY_WAIT 秒待って1回だけ再試行。失敗は例外"""
+    global _consecutive_429
+    resp = requests.get(url, headers=_HEADERS, timeout=15)
+    if resp.status_code == 429 and _consecutive_429 < _GIVE_UP_AFTER:
+        print(f"[Yahoo!フリマ] 混雑（429）→ {_RETRY_WAIT}秒後に1回だけ再試行 ({url})")
+        time.sleep(_RETRY_WAIT)
+        resp = requests.get(url, headers=_HEADERS, timeout=15)
+    if resp.status_code == 429:
+        _consecutive_429 += 1
+    resp.raise_for_status()
+    _consecutive_429 = 0
+    return resp
+
+
 def get_description(url: str) -> str | None:
     """商品詳細ページから説明文を取得する（タイトルに型番がない場合のフォールバック用）。
     説明文が空なら ''、取得エラー・ページ構造が想定外なら None（次回再取得）を返す。
@@ -112,8 +141,7 @@ def get_description(url: str) -> str | None:
     props.initialState.itemsState.items.item.description（2026-10時点で確認）。
     """
     try:
-        resp = requests.get(url, headers=_HEADERS, timeout=15)
-        resp.raise_for_status()
+        resp = _get_item_page(url)
         item = _item_json(resp.text)
         if item is None:
             return None
