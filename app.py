@@ -723,8 +723,8 @@ def _run_job(req: dict):
         settings["search_items_per_source"] = my_list.snap_per_source(_to_int(req.get("per_source"), 50)) or 50
         min_profit = _to_int(req.get("min_profit"), settings.get("min_profit_yen", 3000))
         settings["min_profit_yen"] = min_profit
-        # 登録モデル（検索ワード・型番）の仕入れ上限 = メルカリ売れ値の中央値 × この割合（画面は %。既定 60%）
-        ratio = _to_int(req.get("buy_ratio"), 60)
+        # 登録モデル（検索ワード・型番）の仕入れ上限 = メルカリ売れ値の平均 × この割合（画面は %。既定 50%。2026-12-16 に中央値・60% から変更）
+        ratio = _to_int(req.get("buy_ratio"), 50)
         settings["model_buy_ratio"] = min(max(ratio, 10), 100) / 100
         min_roi = float(req.get("min_roi") or 0)
         hours = req.get("auction_hours")

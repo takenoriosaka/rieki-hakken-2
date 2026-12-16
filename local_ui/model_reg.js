@@ -20,15 +20,21 @@ async function mrLoad() {
     MR = await (await fetch('/api/models')).json();
   } catch (e) { MR = null; }
 }
-// 仕入れ上限の割合（%）。この Mac のブラウザに覚えておく（読めなければ 60%）。
-// 2026-11-30 に既定を 50% → 60% に変更。前の版のキー（v1）の値は使わず、v2 で覚え直す
+// 仕入れ上限の割合（%）。この Mac のブラウザに覚えておく（読めなければ 50%）。
+// 2026-11-30 に既定を 50% → 60%、2026-12-16 に売れ値の中央値 → 平均にして既定を 50% に戻した。
+// 前の版のキー（v1・v2）の値は使わず、v3 で覚え直す（前に保存した割合は一度だけ 50% に戻る）
+const MR_BUY_RATIO_DEFAULT = 50;
 function mrBuyRatio() {
-  let v = 60;
-  try { localStorage.removeItem('rieki-mr-buy-ratio-v1'); v = Number(localStorage.getItem('rieki-mr-buy-ratio-v2')) || 60; } catch (e) { /* 保存できない環境 */ }
+  let v = MR_BUY_RATIO_DEFAULT;
+  try {
+    localStorage.removeItem('rieki-mr-buy-ratio-v1');
+    localStorage.removeItem('rieki-mr-buy-ratio-v2');
+    v = Number(localStorage.getItem('rieki-mr-buy-ratio-v3')) || MR_BUY_RATIO_DEFAULT;
+  } catch (e) { /* 保存できない環境 */ }
   return Math.min(100, Math.max(10, v));
 }
 function mrSetBuyRatio(v) {
-  try { localStorage.setItem('rieki-mr-buy-ratio-v2', String(v)); } catch (e) { /* 保存できない環境 */ }
+  try { localStorage.setItem('rieki-mr-buy-ratio-v3', String(v)); } catch (e) { /* 保存できない環境 */ }
 }
 function mrUsesWords(e) { return !!(e.words || []).length; }
 function mrEntries() { return (MR && MR.entries) || []; }
@@ -391,7 +397,7 @@ async function mrStartResearch() {
 }
 function modelCondSummary(c) {
   const parts = [`登録モデル：${c.model_label || '「探す」のモデル'}`];
-  if (c.buy_ratio) parts.push(`仕入れ上限 売れ値の${num(c.buy_ratio)}%`);
+  if (c.buy_ratio) parts.push(`仕入れ上限 売れ値の平均の${num(c.buy_ratio)}%`);
   if (c.per_source) parts.push(`取得 ${num(c.per_source)}件`);
   return parts.join(' / ');
 }
@@ -520,7 +526,7 @@ $('modelView').addEventListener('change', async e => {
   const t = e.target, ds = t.dataset || {};
   if (t.id === 'mrFiles') { mrAddFiles([...t.files]); t.value = ''; return; }
   if (t.id === 'mrTarget') { mr.target = t.value; mrRenderResearch(); return; }
-  if (t.id === 'mrBuyRatio') { const v = Math.min(100, Math.max(10, Number(t.value) || 60)); t.value = v; mrSetBuyRatio(v); mrRenderFinal(); return; }
+  if (t.id === 'mrBuyRatio') { const v = Math.min(100, Math.max(10, Number(t.value) || MR_BUY_RATIO_DEFAULT)); t.value = v; mrSetBuyRatio(v); mrRenderFinal(); return; }
   if (t.id === 'mrMinProfit') { cond.min_profit = Math.max(0, Number(t.value) || 0); saveState(); mrRenderFinal(); return; }
   if (ds.mrToggle) { await mrApi('PUT', `/api/models/${encodeURIComponent(ds.mrToggle)}`, { enabled: t.checked }); mrRender(); return; }
   if (ds.mrSource) {

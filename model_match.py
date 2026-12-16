@@ -1548,8 +1548,9 @@ def _scan_group(page, g: dict, settings: dict, sources, index: int, total: int, 
     return deals
 
 
-# 仕入れ上限（2026-11-30）: メルカリの売れ値の中央値 × 割合（既定 60%）。上限は「本体＋送料」の合計
-DEFAULT_BUY_RATIO = 0.60
+# 仕入れ上限（2026-11-30）: メルカリの売れ値 × 割合。上限は「本体＋送料」の合計
+# 2026-12-16: 売れ値は中央値 → 平均（上下10%を除いた分）に、既定の割合は 60% → 50% に変更
+DEFAULT_BUY_RATIO = 0.50
 _MIN_SOLD = 3                 # 売り切れがこれ未満なら「相場データ不足」（登録した相場で計算）
 _ASSUMED_SHIP = 1000          # 送料が分からないときの仮の送料
 _SHIP_NEAR = 1.20             # 送料を調べるために商品ページを読むのは、本体が上限の 1.2倍以下の出品だけ
@@ -1559,8 +1560,9 @@ _SHIP_CACHE_DAYS = 14
 
 def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list[str]) -> dict:
     """そのモデルのメルカリ売り切れ（ログインなし）。検索ワード（型番の形の言葉を除く。それしか無ければ型番）で取り、
-    型番かモデル名が合う売り切れだけで中央値を出す（色違い・年式違いも同じモデル）。
-    戻り値 {median, n, queries, enough, source: "sold"/"registered"}"""
+    型番かモデル名が合う売り切れだけで平均・中央値を出す（色違い・年式違いも同じモデル）。
+    戻り値 {base, mean, median, max, min, used, n, queries, enough, source: "sold"/"registered"}。
+    base = 仕入れ上限のもとにする売れ値（売り切れ3件以上なら平均〔上下10%を除いた分〕、足りなければ登録した相場）"""
     import free_research
     count = int(settings.get("free_sold_sample_count", 120))
     hours = float(settings.get("price_cache_hours", 80))
@@ -1577,8 +1579,8 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
     if not (terms or num_pats):
         # 決め手の言葉も型番も無いモデル（2026-12-09）: 一般的な言葉で取った売り切れは別のモデルが混ざるので、登録した相場を使う
         print("  [相場] 決め手の言葉・型番が無いモデルなので、メルカリの売り切れは使わず登録した相場で計算します")
-        return {"median": int(e["price"]), "n": 0, "queries": queries, "enough": False, "source": "registered",
-                "cat_out": 0, "no_terms": True}
+        return {"base": int(e["price"]), "median": int(e["price"]), "n": 0, "queries": queries, "enough": False,
+                "source": "registered", "cat_out": 0, "no_terms": True}
     cat_out = []     # カテゴリーが違うので相場から外した売り切れ（ベスト混入で相場がずれるのを防ぐ。型番一致は外さない）
     for q in queries:
         try:
@@ -1613,10 +1615,25 @@ def sold_market(page, e: dict, brand: str, settings: dict, num_pats, terms: list
         print(f"  [相場] キッズ・付属品だけ・小物・覚えた除外ワードの売り切れ {n_junk}件を相場から外しました")
     summ = free_research.summarize(prices) if len(prices) >= _MIN_SOLD else None
     if summ:
-        return {"median": summ["median"], "n": summ["n"], "q1": summ["q1"], "q3": summ["q3"],
+        return {"base": summ["mean"], "mean": summ["mean"], "median": summ["median"], "max": max(prices), "min": min(prices),
+                "used": summ["used"], "n": summ["n"], "q1": summ["q1"], "q3": summ["q3"],
                 "queries": queries, "enough": True, "source": "sold", "cat_out": len(cat_out)}
-    return {"median": int(e["price"]), "n": len(prices), "queries": queries, "enough": False, "source": "registered",
-            "cat_out": len(cat_out)}
+    return {"base": int(e["price"]), "median": int(e["price"]), "n": len(prices), "queries": queries, "enough": False,
+            "source": "registered", "cat_out": len(cat_out)}
+
+
+def buy_cap(mk: dict, ratio: float) -> tuple[int, str]:
+    """sold_market の結果 → (仕入れ上限, ログに出す根拠の1行)。仕入れ上限 = 平均（足りなければ登録した相場）× 割合（送料込み）"""
+    cap = int(mk["base"] * ratio)
+    pct = int(round(ratio * 100))
+    cat_note = f"・カテゴリー違い {mk['cat_out']}件は除く" if mk.get("cat_out") else ""
+    if mk["enough"]:
+        used = mk.get("used", mk["n"])
+        cut = f"・上下10%の {mk['n'] - used}件を除いた {used}件で計算" if used < mk["n"] else ""
+        return cap, (f"メルカリ売り切れ {mk['n']}件{cut}{cat_note}: 最高 ¥{mk['max']:,}・最低 ¥{mk['min']:,}・"
+                     f"平均 ¥{mk['mean']:,}・中央値 ¥{mk['median']:,} → 平均 ¥{mk['mean']:,} × {pct}% → 仕入れ上限 ¥{cap:,}（送料込み）")
+    return cap, (f"相場データ不足（合う売り切れ {mk['n']}件{cat_note}）のため登録した相場 ¥{mk['base']:,} × {pct}% → "
+                 f"仕入れ上限 ¥{cap:,}（送料込み）")
 
 
 def _ship_cache_init() -> None:
@@ -1772,7 +1789,7 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     """検索ワード・型番があるモデル（2026-11-30）: その言葉で仕入れ先を直接検索し、文字で同じモデルか決める。
     A = 型番一致（タイトル・説明文。年式違い・色違いも同じモデル）/ B = モデル名一致 / C = 文字は合わないが写真が似ている。
     写真の似ている度は 足切りではなく 並べる順（B・C）と C の判定だけに使う。
-    仕入れ上限 = メルカリ売れ値の中央値 × 割合（本体＋送料）。上限を超える定額の出品は消さずに over_cap の印を付ける。
+    仕入れ上限 = メルカリ売れ値の平均 × 割合（本体＋送料）。上限を超える定額の出品は消さずに over_cap の印を付ける。
     オークションは今の値段で落とさず、入札上限（上限 − 送料）を出す"""
     import analyzer
     import free_research
@@ -1795,27 +1812,21 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     print(f"  検索する言葉 {len(queries)}個: {'、'.join(queries)}")
     print(f"  モデル名として見る言葉: {'、'.join(term_display(t) for t in terms) or '（なし）'} / 型番 {len(num_pats)}個（年式違いも一致）")
 
-    # 0) 相場（メルカリ売れ値の中央値）と仕入れ上限
+    # 0) 相場（メルカリ売れ値の平均）と仕入れ上限
     if progress:
         progress(index, total, f"{label}：メルカリの売れ値を調べています", 0, 1)
     mk = sold_market(page, e, brand, settings, num_pats, terms)
-    cap = int(mk["median"] * ratio)
-    pct = int(round(ratio * 100))
-    cat_note = f"・カテゴリー違い {mk['cat_out']}件は除く" if mk.get("cat_out") else ""
-    if mk["enough"]:
-        basis = f"メルカリ売れ値の中央値 ¥{mk['median']:,}（売り切れ {mk['n']}件{cat_note}）→ 仕入れ上限 ¥{cap:,}（送料込み・{pct}%）"
-    else:
-        basis = (f"相場データ不足（合う売り切れ {mk['n']}件{cat_note}）のため登録した相場 ¥{mk['median']:,} → 仕入れ上限 ¥{cap:,}"
-                 f"（送料込み・{pct}%）")
+    cap, basis = buy_cap(mk, ratio)
     print(f"  [仕入れ上限] {basis}")
-    market_info = {"median": mk["median"], "n": mk["n"], "enough": mk["enough"], "source": mk["source"],
+    market_info = {"base": mk["base"], "mean": mk.get("mean"), "median": mk["median"], "n": mk["n"],
+                   "enough": mk["enough"], "source": mk["source"],
                    "cat_out": mk.get("cat_out", 0),
                    "ratio": ratio, "cap": cap, "basis": basis}
     if not isinstance(stats.get("markets"), list):
         stats["markets"] = []
     stats["markets"].append({"name": label, **market_info})
     # 検索は売れ値まで取る（上限を超える出品も「上限を超えている」に残すため）
-    search_max = int(mk["median"])
+    search_max = int(mk["base"])
 
     # 1) 検索（仕入れ先 × 言葉）。同じ出品は URL で1件に。Yahoo!フリマが混雑（429）なら、少し待ってこの回は Yahoo!フリマを休む
     fetchers = scan_main.source_fetchers(page, settings, search_max, 0, per_source, [], False)
@@ -1949,8 +1960,8 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                 continue
             tier, inf = "C", {"tier": "C", "hit": "", "where": ""}
         stats[f"cand_{tier}"] += 1
-        market = MarketPrice(keyword=label, avg_price=mk["median"], median_price=mk["median"], min_price=mk["median"],
-                             max_price=mk["median"], sample_count=mk["n"])
+        market = MarketPrice(keyword=label, avg_price=mk["base"], median_price=mk["base"], min_price=mk["base"],
+                             max_price=mk["base"], sample_count=mk["n"])
         # 足切りは仕入れ上限だけで行う（利益額・相場の20%未満の確認・写真の傷汚れでは落とさない）
         deal = analyzer.calculate_deal(it, market.keyword, market, commission_rate=commission,
                                        shipping_cost=ship, min_profit=-10**9, sanity=False)
@@ -1972,7 +1983,7 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
         deal.free_info = {
             "mode": "model", "basis": "registered", "confidence": _TIER_CONF[tier],
             "gender": "", "genre_market": None, "model_market": None, "features": [],
-            "registered": {"id": e["id"], "name": e["name"], "price": mk["median"],
+            "registered": {"id": e["id"], "name": e["name"], "price": mk["base"],
                            "registered_price": e["price"],
                            "similarity": round(best_sim, 3) if best_sim >= 0 else None, "level": level,
                            "photo": best_file, "tier": tier, "tier_label": TIER_LABELS[tier],

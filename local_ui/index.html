@@ -114,9 +114,9 @@
       </div>
       <div class="cond-grid">
         <div class="cond-card">
-          <h3>仕入れ上限 <small>メルカリの売れ値の何%まで</small></h3>
+          <h3>仕入れ上限 <small>メルカリの売れ値（平均）の何%まで</small></h3>
           <div class="num-box"><input type="number" id="mrBuyRatio" min="10" max="100" step="5" inputmode="numeric"><span>%</span></div>
-          <div class="hint">例：売れ値 5万円 × 60% ＝ 送料込み 3万円まで</div>
+          <div class="hint">例：売れ値の平均 5万円 × 50% ＝ 送料込み 2.5万円まで</div>
         </div>
         <div class="cond-card">
           <h3>取得件数 <small>仕入れ先ごと</small></h3>
@@ -238,7 +238,7 @@
     <ol class="guide-steps">
       <li><span class="g-num">1</span><div><b>モデルを登録する</b><p>売れると分かっているモデルの「ブランド・モデル名・相場（メルカリで売れる値段）・写真」を入れて登録します。「検索ワード」（型番もここに）を入れると、その言葉で直接探すので見つかりやすくなります。講師が用意したモデルが最初から入っていることもあります。</p></div></li>
       <li><span class="g-num">2</span><div><b>「探す」にしてリサーチ開始</b><p>調べたいモデルのスイッチを「探す」にして、下の「リサーチ開始」を押します。ヤフオク・ラクマなどで同じモデルの出品を探します（1モデル数分ほど）。終わったら Mac の通知と音でお知らせします。</p></div></li>
-      <li><span class="g-num">3</span><div><b>写真を見比べて仕入れる</b><p>結果は「A 型番一致 → B モデル名一致 → C 型番・モデル名の記載なし」の順に並びます。左の登録した写真と右の出品の写真を見比べてください。「仕入れ上限」（メルカリで売れた値段の60%・送料込み）より安ければ仕入れ候補です。違う商品は「✕ 違う」を押すと次から出ません。迷ったら講師に相談しましょう。</p></div></li>
+      <li><span class="g-num">3</span><div><b>写真を見比べて仕入れる</b><p>結果は「A 型番一致 → B モデル名一致 → C 型番・モデル名の記載なし」の順に並びます。左の登録した写真と右の出品の写真を見比べてください。「仕入れ上限」（メルカリで売れた値段の平均の50%・送料込み）より安ければ仕入れ候補です。違う商品は「✕ 違う」を押すと次から出ません。迷ったら講師に相談しましょう。</p></div></li>
     </ol>
     <label class="guide-hide"><input type="checkbox" id="guideHide"> 今後は表示しない</label>
     <button type="button" class="primary-btn guide-close" id="guideClose" onclick="closeGuide()">はじめる</button>

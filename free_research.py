@@ -594,7 +594,7 @@ def _quartiles(prices: list[int]) -> tuple[int, int, int]:
 
 
 def summarize(prices: list[int]) -> dict | None:
-    """外れ値を除いた中央値・四分位・信頼度。売り切れが3件未満なら None"""
+    """外れ値を除いた中央値・平均・四分位・信頼度。売り切れが3件未満なら None"""
     n_all = len(prices)
     if n_all < 3:
         return None
@@ -610,6 +610,7 @@ def summarize(prices: list[int]) -> dict | None:
     else:
         conf = "低"
     return {"n": n_all, "used": len(trimmed), "median": med, "q1": q1, "q3": q3,
+            "mean": int(round(sum(trimmed) / len(trimmed))),   # 平均（上下10%を除いた分。登録モデルの仕入れ上限に使う）
             "min": trimmed[0], "max": trimmed[-1], "spread": round(spread, 2), "confidence": conf}
 
 

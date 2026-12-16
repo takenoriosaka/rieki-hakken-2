@@ -653,7 +653,7 @@ const TIER_HEADS = {
   B: ['B モデル名一致', '商品名か説明文にモデル名がある。'],
   C: ['C 型番・モデル名の記載なし（自分で確認）', '型番もモデル名も書かれていない出品です。別の商品のことも多いので、左の登録した写真と見比べて自分で確かめてください。'],
 };
-// 仕入れ上限の金額（モデルが1つだけのときに上に1行出す。中央値・件数などの根拠は出さない）
+// 仕入れ上限の金額（モデルが1つだけのときに上に1行出す。平均・件数などの根拠は出さない）
 function tierMarket(items) {
   const ms = new Map();
   items.forEach(d => { const r = d.free_info && d.free_info.registered; if (r && r.market) ms.set(r.id, r.market); });
@@ -810,7 +810,7 @@ function regBadge(d) {
   }
   return '';   // 写真だけのモデルの「写真が一致／似ている」の印は出さない
 }
-// カードの補足（相場の根拠＝中央値・件数・検索した言葉、写真の似かたは出さない。他の仕入れ先の同じ商品だけ）
+// カードの補足（相場の根拠＝平均・件数・検索した言葉、写真の似かたは出さない。他の仕入れ先の同じ商品だけ）
 function regInfoHtml(d) {
   const f = d.free_info;
   const r = f && f.registered;
