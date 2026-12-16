@@ -908,6 +908,10 @@ _EXTRA_BRAND_SPELLINGS = {_squash(k): v for k, v in {
     "ヴェルサーチェ": ["ヴェルサーチ", "ベルサーチ", "ベルサーチェ", "VERSACE"],
     "コーチ": ["COACH"],
     "ヴィヴィアンウエストウッド": ["ヴィヴィアン", "VIVIENNE WESTWOOD", "VIVIENNE"],
+    # 2026-12-16: 検索ワードを「ブランド ジャンル」の2語（英字版つき）にしたとき、ライン名の英字（GIORGIO ARMANI の ARMANI・
+    # BURBERRY BLACK LABEL の BLACK）が決め手の言葉にならないように
+    "アルマーニ": ["ARMANI", "GIORGIO ARMANI", "EMPORIO ARMANI"],
+    "バーバリー": ["BURBERRY BLACK LABEL", "BURBERRY LONDON", "BURBERRYS"],
 }.items()}
 
 # 検索ワードの頭の英字の並び（「GREEDY RACING レザージャケット」の GREEDY RACING）。後ろに空白と英字以外の言葉が続くときだけ

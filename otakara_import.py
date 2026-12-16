@@ -218,6 +218,7 @@ def download_photo(url: str) -> bytes | None:
 # ── 検索ワードのルール（ユーザー確定 2026-12-12） ─────────────────────
 # ブランド名必須 / 色は入れない / 「ムッシュ」「デカ」は入れない / ライン名（ブラックレーベル等）は入れる / 柄・細部は無理に入れない / 「ファー」不可
 # 追加（ユーザー確定 2026-12-12）: 性別（メンズ・レディース）と「ラインストーン」は入れない（性別はモデル名のカッコには入れてよい）
+# 追加（ユーザー確定 2026-12-16）: 型番・モデル名が無ければ「ブランド ジャンル」の2語（カタカナ版・英字版）だけ（brand_genre_words）
 
 _COLOR_WORDS = {
     "黒", "白", "赤", "青", "紺", "茶", "緑", "黄", "灰", "紫", "金", "銀", "桃", "橙",
@@ -279,9 +280,124 @@ def brand_spellings(brand: str) -> list[str]:
         return [brand]
 
 
-def clean_words(words, brand: str, spellings: list[str] | None = None, limit: int = 3) -> list[str]:
+# ── 2026-12-16（ユーザー確定）: 型番・モデル名（愛称）が無いモデルの検索ワードは「ブランド ジャンル」の2語だけ ──
+# カタカナのブランド名の版と英字のブランド名の版の2つ（ジャンルはどちらも同じカタカナ。例「グッチ ブーツ」「GUCCI ブーツ」）。
+# ライン名はブランド名として空白なしの1語で使う（英字は空白入りでよい）。英字が分からないブランドはカタカナ版だけ。
+# 型番・モデル名がある検索ワードは今までどおり（下の clean_words の前半のルールだけ）。
+LINE_BRANDS = {_squash(k): (k, v) for k, v in {
+    "ジョルジオアルマーニ": "GIORGIO ARMANI", "エンポリオアルマーニ": "EMPORIO ARMANI",
+    "バーバリーブラックレーベル": "BURBERRY BLACK LABEL", "バーバリーズ": "Burberrys", "バーバリーロンドン": "BURBERRY LONDON",
+    "マッキントッシュフィロソフィー": "MACKINTOSH PHILOSOPHY", "ジャンニヴェルサーチ": "GIANNI VERSACE",
+    "イヴサンローラン": "Yves Saint Laurent", "サンローラン": "SAINT LAURENT", "クリスチャンディオール": "Christian Dior",
+    "ブラックレーベルクレストブリッジ": "", "ヴィヴィアンウエストウッドレッドレーベル": "", "ポールスミスブラックレーベル": "",
+    "ポールスミスブリティッシュコレクション": "",
+}.items()}
+# ジャンルは一般的な言い方にする
+_GENRE_SIMPLE = {_squash(k): v for k, v in {
+    "セットアップスーツ": "スーツ", "スカートスーツ": "スーツ", "スリーピース": "スーツ", "スリーピーススーツ": "スーツ",
+    "3ピーススーツ": "スーツ", "テーラードジャケット": "ジャケット", "ロングブーツ": "ブーツ", "ニットセーター": "ニット",
+    "セーター": "ニット", "ロングコート": "コート",
+}.items()}
+_ITEM_RE = re.compile(r"(コート|ジャケット|スーツ|セットアップ|ブルゾン|ダウン|ベスト|ニット|カーディガン|ワンピース|スカート|パンツ|"
+                      r"ブーツ|スニーカー|パンプス|シャツ|ブラウス|パーカー|バッグ|ハット|帽|ライダース|ジャンパー|スカジャン|"
+                      r"ローファー|シューズ|サンダル|マフラー|ストール|傘|ベア|ぬいぐるみ|財布)$")
+
+
+def simple_genre(g: str) -> str:
+    """ジャンルを一般的な言い方に（テーラードジャケット → ジャケット）。空白は詰める"""
+    g = _norm(g).replace(" ", "")
+    return _GENRE_SIMPLE.get(_squash(g), g)
+
+
+def _is_ascii(s: str) -> bool:
+    return all(ord(c) < 128 for c in s)
+
+
+def _brand_prefix(toks: list[str], kata: set[str], latin: dict[str, str]) -> tuple[str, int]:
+    """言葉の頭のブランド名（ライン名を含む。空白で分かれていてもよい）→ (カタカナのブランド名、使った語の数)。
+    英字のつづりはカタカナに直す（BURBERRY BLACK LABEL → バーバリーブラックレーベル）"""
+    for i in range(min(4, len(toks)), 0, -1):
+        sq = _squash("".join(toks[:i]))
+        if sq in LINE_BRANDS:
+            return LINE_BRANDS[sq][0], i
+        if sq in kata:
+            return "".join(toks[:i]), i
+        if sq in latin:
+            return latin[sq], i
+    return "", 0
+
+
+def _brand_en(kata_brand: str, brand: str, spell: list[str]) -> str:
+    """カタカナのブランド名（ライン名）の英字のつづり。分からなければ ''"""
+    sq = _squash(kata_brand)
+    if sq in LINE_BRANDS:
+        return LINE_BRANDS[sq][1]
+    if sq != _squash(brand):
+        return ""
+    try:
+        import free_research
+        en = free_research.EN_QUERY.get(brand) or ""
+    except Exception:
+        en = ""
+    if not en:
+        en = next((x for x in spell if _is_ascii(x) and len(_squash(x)) >= 3), "")
+    if not en:
+        try:
+            import my_list
+            en = my_list.auto_name_en({"name": brand, "name_en": "", "aliases": []}) or ""
+        except Exception:
+            en = ""
+    return en
+
+
+def _generic_checker(spell: list[str]):
+    """言葉が一般的（種類・色・素材・ライン名など。決め手にならない）か を見る関数。model_match の表を使う"""
+    try:
+        import model_match as mm
+    except Exception:
+        return lambda t: False, lambda t: False
+    bw = {mm._squash(x) for x in spell if x}
+    gs = mm._generic_sorted()
+    return (lambda t: mm._squash(t) in mm._GENERIC_SQ or mm._is_generic_part(mm._squash(t), bw, gs)), mm.is_number_word
+
+
+def brand_genre_words(cleaned: list[str], brand: str, spell: list[str], genre: str | None = None) -> list[str] | None:
+    """型番・モデル名（一般的でない言葉）が無ければ「ブランド ジャンル」の2語（カタカナ版・英字版）を返す。あれば None（今のルールのまま）"""
+    kata = {_squash(x) for x in spell if x and not _is_ascii(x) and len(_squash(x)) >= 2}
+    latin = {_squash(x): brand for x in spell if x and _is_ascii(x) and len(_squash(x)) >= 2}
+    latin.update({_squash(v): k for k, v in LINE_BRANDS.values() if v})
+    is_generic, is_number = _generic_checker(spell)
+    kata_brand, rest_kata = "", []
+    for w in cleaned:
+        toks = w.replace("\u00a0", " ").split(" ")
+        kb, n = _brand_prefix(toks, kata, latin)
+        rest = toks[n:]
+        for t in rest:
+            if not t or _squash(t) in kata or _squash(t) in latin:
+                continue
+            if is_number(t) or not is_generic(t):
+                return None
+        if kb and not kata_brand and rest:
+            kata_brand, rest_kata = kb, rest
+    if not kata_brand:
+        kata_brand = brand
+    g = simple_genre(genre or "")
+    if not g:
+        items = [t for t in rest_kata if _ITEM_RE.search(t)]
+        g = simple_genre(items[-1] if items else (rest_kata[-1] if rest_kata else ""))
+    if not g:
+        return None
+    out = [f"{kata_brand} {g}"]
+    en = _brand_en(kata_brand, brand, spell)
+    if en and _squash(en) != _squash(kata_brand):
+        out.append(f"{en} {g}")
+    return out
+
+
+def clean_words(words, brand: str, spellings: list[str] | None = None, limit: int = 3, genre: str | None = None) -> list[str]:
     """AI が作った検索ワードをルールどおりに整える（色・ムッシュ・デカ・ファー・性別（メンズ/レディース）・ラインストーンを外し、
-    ブランド名が無ければ頭に足す。外した結果同じになった言葉は1つにまとめる）"""
+    ブランド名が無ければ頭に足す。外した結果同じになった言葉は1つにまとめる）。
+    2026-12-16: 型番・モデル名（一般的でない言葉）が1つも無ければ「ブランド ジャンル」の2語（カタカナ版・英字版）だけにする（brand_genre_words）"""
     spell = [s for s in (spellings or brand_spellings(brand)) if s]
     sq_spell = [_squash(s) for s in spell if len(_squash(s)) >= 2]
     keep = set(sq_spell)
@@ -296,7 +412,7 @@ def clean_words(words, brand: str, spellings: list[str] | None = None, limit: in
         if not s:
             continue
         sq = _squash(s)
-        if not any(b in sq for b in sq_spell):
+        if not any(b in sq for b in sq_spell) and not any(sq.startswith(k) for k in LINE_BRANDS):   # ライン名で始まればそのまま
             s = f"{brand} {s}"
         if _squash(s) in {_squash(b) for b in spell}:   # ブランド名だけの言葉は広すぎるので使わない
             continue
@@ -306,9 +422,11 @@ def clean_words(words, brand: str, spellings: list[str] | None = None, limit: in
         if k not in seen:
             seen.add(k)
             out.append(s)
-        if len(out) >= limit:
-            break
-    return out
+    if out:          # 型番・モデル名の有無は全部の言葉で見る（3個までに切る前）
+        bg = brand_genre_words(out, brand, spell, genre)
+        if bg:
+            return bg
+    return out[:limit]
 
 
 # ── モデル名・検索ワードを作る（Mac 内 AI） ─────────────────────────
@@ -320,16 +438,18 @@ _AI_SCHEMA = {
 }
 _AI_SYSTEM = """あなたは古着転売の仕入れリサーチの補助です。売れた商品の情報から、登録用の「モデル名」と、メルカリ等で同じ商品を探す「検索ワード」を作ります。
 モデル名: 「アイテム名(特徴・特徴)」の形。アイテム名は具体的な種類（ダウンコート、ステンカラーコート、テーラードジャケット、セットアップスーツ など）。カッコの中にライン名・素材・形・色など見分ける特徴を2〜3個。30文字以内。
-検索ワード: 2〜3個。それぞれ「ブランド名 + アイテム名」を基本に、モデルの愛称・ライン名（ブラックレーベル、ジョルジオ、エンポリオ等）・型番が分かれば入れる。英字のブランド名の版を1つ入れてもよい。
+検索ワード: モデルの愛称（ポリテアマ等）や型番が分からないときは「ブランド名 ジャンル」の2語だけを2つ（カタカナのブランド名の版と英字のブランド名の版。ジャンルはどちらも同じカタカナの一般的な言い方: スーツ・ジャケット・コート・トレンチコート・ブーツ・ニット 等）。
+ライン名（ブラックレーベル、ジョルジオ、エンポリオ、バーバリーズ等）はブランド名として空白なしの1語にする（バーバリーブラックレーベル、ジョルジオアルマーニ）。柄・素材・細部は入れない。
+愛称や型番が分かるときは「ブランド名 愛称」「英字のブランド名 愛称」「型番」など2〜3個。
 検索ワードのルール: 必ずブランド名を入れる。色は入れない。性別（メンズ・レディース）は入れない（性別はモデル名のカッコに入れる）。「ムッシュ」「デカ」「ファー」は入れない。柄や細かい装飾（ラインストーン等）は入れない。1つ20文字くらいまで。
 JSON で答える。"""
 _AI_EXAMPLES = """例:
 入力: ブランド=バーバリー / ジャンル=コート / アイテム=ステンカラーコート / 性別=レディース / 商品名=バーバリーズ ステンカラーコート ベルト付き ベージュ
-出力: {"name": "ステンカラーコート(バーバリーズ・ベルト付き・レディース)", "words": ["バーバリーズ ステンカラーコート", "バーバリー ステンカラーコート", "Burberrys ステンカラーコート"]}
+出力: {"name": "ステンカラーコート(バーバリーズ・ベルト付き・レディース)", "words": ["バーバリーズ ステンカラーコート", "Burberrys ステンカラーコート"]}
 入力: ブランド=タトラス / ジャンル=ダウン・中綿 / アイテム=ダウンコート / 商品名=TATRAS ポリテアマ 黒 ダウンコート
 出力: {"name": "ダウンコート(ポリテアマ)", "words": ["タトラス ポリテアマ", "TATRAS POLITEAMA"]}
 入力: ブランド=モンクレール / ジャンル=トップス / アイテム=ニット / 商品名=モンクレール デカロゴ ニット 白
-出力: {"name": "ニットセーター(デカロゴ・白)", "words": ["モンクレール ロゴ ニット", "MONCLER ニット"]}"""
+出力: {"name": "ニットセーター(デカロゴ・白)", "words": ["モンクレール ニット", "MONCLER ニット"]}"""
 
 
 def post_summary(p: dict) -> str:
@@ -395,9 +515,10 @@ def build_fields(p: dict, ai: dict | None) -> dict:
     if not name:
         name = item or "モデル"
     name = _with_gender(name, _norm(p.get("gender")))[:60]
-    words = clean_words((ai or {}).get("words") or [], brand, spell)
+    genre = _norm(p.get("genre")) or None          # 投稿のアイテム名（トレンチコート等）があればそれをジャンルに（2026-12-16）
+    words = clean_words((ai or {}).get("words") or [], brand, spell, genre=genre)
     if not words:
-        words = clean_words([f"{brand} {item}"], brand, spell)
+        words = clean_words([f"{brand} {item}"], brand, spell, genre=genre)
     return {"brand": brand, "name": name, "query": "", "price": int(p["salePrice"]), "words": words, "enabled": False}
 
 
