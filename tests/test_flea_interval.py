@@ -1,6 +1,6 @@
 """
 ヤフオクの検索結果に混ざる Yahoo!フリマ出品の取得間隔と、フリマの 429 の再試行の確認（ネットにはつながない）。2026-12-16 追加。
-  a) 説明文の取得: source が yahoo_auctions でも URL が paypayfleamarket.yahoo.co.jp ならフリマとして1秒空ける。
+  a) 説明文の取得: source が yahoo_auctions でも URL が paypayfleamarket.yahoo.co.jp ならフリマとして2秒空ける（同日 1秒 → 2秒）。
      ヤフオク本体の URL は0秒のまま。フリマとヤフオクの間隔は別々に数える
   b) 写真URLの取得（_get_image_urls）も同じ
   c) yahoo_flea_market.get_description は 429 なら10秒待って1回だけ再試行。連続3回失敗したら以降は再試行しない。成功でリセット
@@ -75,12 +75,22 @@ def _check_times(calls):
     # ヤフオク本体は待たない（フリマを取った直後でも0秒）
     assert t[AUC1] == t[FLEA1], calls
     assert t[AUC2] == t[FLEA2], calls
-    # 2件目のフリマ（source は yahoo_auctions）は前回のフリマから1秒空く
-    assert t[FLEA2] - t[FLEA1] >= 1.0, calls
+    # 2件目のフリマ（source は yahoo_auctions）は前回のフリマから2秒空く
+    assert t[FLEA2] - t[FLEA1] >= 2.0, calls
 
 
 ITEMS = [_item("yahoo_auctions", FLEA1), _item("yahoo_auctions", AUC1),
          _item("yahoo_auctions", FLEA2), _item("yahoo_auctions", AUC2)]
+
+
+def test_interval_is_2s():
+    # フリマの間隔は yahoo_flea_market.ITEM_INTERVAL の1か所で、説明文も写真URLも2秒
+    assert yfm.ITEM_INTERVAL == 2
+    assert main.DESCRIPTION_FETCHERS["yahoo_flea"][1] == 2
+    assert main.IMAGE_FETCHERS["yahoo_flea"][1] == 2
+    # ヤフオク本体は0秒のまま
+    assert main.DESCRIPTION_FETCHERS["yahoo_auctions"][1] == 0
+    assert main.IMAGE_FETCHERS["yahoo_auctions"][1] == 0
 
 
 def test_description_interval():

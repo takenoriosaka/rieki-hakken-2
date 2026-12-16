@@ -46,7 +46,7 @@ DESCRIPTION_FETCHERS = {
     "vector_park":    (vector_park.get_description, 10),
     "trefac":         (trefac_fashion.get_description, 1),
     "rakuma":         (rakuma.get_description, 1),
-    "yahoo_flea":     (yahoo_flea_market.get_description, 1),
+    "yahoo_flea":     (yahoo_flea_market.get_description, yahoo_flea_market.ITEM_INTERVAL),   # 2秒
     "yahoo_shopping": (yahoo_shopping.get_description, 1),
 }
 
@@ -59,14 +59,15 @@ IMAGE_FETCHERS = {
     "vector_park":    (vector_park.get_image_urls, 10),
     "trefac":         (trefac_fashion.get_image_urls, 1),
     "rakuma":         (rakuma.get_image_urls, 1),
-    "yahoo_flea":     (yahoo_flea_market.get_image_urls, 1),
+    "yahoo_flea":     (yahoo_flea_market.get_image_urls, yahoo_flea_market.ITEM_INTERVAL),   # 2秒
     "yahoo_shopping": (yahoo_shopping.get_image_urls, 1),
     "rakuten":        (rakuten.get_image_urls, 0),   # 検索結果で控えた写真（商品ページは読まない）
 }
 
 # Yahoo!フリマの商品ページを取るときの間隔の単位。ヤフオクの検索結果に混ざる Yahoo!フリマ出品（source は
-# yahoo_auctions のまま）も、URL が paypayfleamarket.yahoo.co.jp ならフリマとして yahoo_flea の間隔（1秒）を空ける
-# （2026-12-16。以前はヤフオクの0秒で連続取得し、フリマから 429 が大量に返っていた）。ヤフオク本体の URL は今までどおり0秒。
+# yahoo_auctions のまま）も、URL が paypayfleamarket.yahoo.co.jp ならフリマとして yahoo_flea の間隔
+# （yahoo_flea_market.ITEM_INTERVAL＝2秒）を空ける（2026-12-16。以前はヤフオクの0秒で連続取得し、フリマから 429 が大量に返っていた。
+# 1秒にしても 429 が 2,473件中286件出たので同日 2秒に）。ヤフオク本体の URL は今までどおり0秒。
 _FLEA_KEY = "yahoo_flea"
 
 

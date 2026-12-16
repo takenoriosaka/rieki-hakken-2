@@ -112,6 +112,24 @@ def test_brand_genre_words():
     print("  ok test_brand_genre_words")
 
 
+def test_pattern_series_words():
+    """柄・シリーズ名（ボルデュック・シマ・ケリー・ミニクーパー・シグネチャー等）も型番・モデル名と同じ例外＝今までのルール（3個まで）で残す（2026-12-16）"""
+    cases = [
+        (["エルメス ボルデュック", "エルメス リボン柄"], "エルメス", ["エルメス", "HERMES"], "Tシャツ"),
+        (["グッチ シマ ブーツ", "グッチ ロングブーツ", "グッチ ブーツ"], "グッチ", ["グッチ", "GUCCI"], "ロングブーツ"),
+        (["エルメス ビニールバッグ", "エルメス ケリー ビニール", "エルメス 不思議の国"], "エルメス", ["エルメス", "HERMES"], "ビニールバッグ"),
+        (["ポールスミス Pコート", "ポールスミス ピーコート", "ポールスミス ミニクーパー"], "ポールスミス", ["ポールスミス", "PAUL SMITH"], "コート"),
+        (["コーチ シグネチャー トートバッグ", "COACH トートバッグ"], "コーチ", ["コーチ", "COACH"], "トートバッグ"),
+    ]
+    for words, brand, sp, genre in cases:
+        assert oi.clean_words(words, brand, sp, genre=genre) == words, (words, oi.clean_words(words, brand, sp, genre=genre))
+    # 柄・シリーズ名が無ければ今までどおり「ブランド ジャンル」の2語
+    assert oi.clean_words(["エルメス Tシャツ"], "エルメス", ["エルメス", "HERMES"], genre="Tシャツ") == ["エルメス Tシャツ", "HERMES Tシャツ"]
+    # AI のプロンプトも柄・シリーズ名を入れてよいことになっている
+    assert "シリーズ名" in oi._AI_SYSTEM and "名前の無い柄" in oi._AI_SYSTEM
+    print("  ok test_pattern_series_words")
+
+
 def test_clean_words_gender_decor():
     """性別（メンズ/レディース）と「ラインストーン」は検索ワードに入れない（2026-12-12）。外して同じになったら1つにまとめる"""
     mc = ["モンクレール", "MONCLER"]
@@ -239,6 +257,7 @@ if __name__ == "__main__":
         test_select_targets()
         test_clean_words()
         test_brand_genre_words()
+        test_pattern_series_words()
         test_clean_words_gender_decor()
         test_build_fields()
         test_run(tmp)

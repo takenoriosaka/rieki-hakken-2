@@ -105,10 +105,12 @@
 - **2026-12-15: カシミヤ/カシミアはどのモデルでも一般的な言葉（決め手にしない）**: ユーザー「モデル名ではない」。カシミヤ100% のモデルだけ カシミヤ を決め手にしていた例外（`_CASHMERE_100_RE`・`_CASHMERE_WORDS`）を削除し、
   `_GENERIC_WORDS`（素材）に カシミヤ・カシミア・CASHMERE を足した。「カシミヤ100%」も 100%/% が意味のない字なので決め手にならない（アルマーニ テーラードジャケット(カシミヤ100%・茶) f474c2adf5 → 決め手なし＝C だけ）。
   検索ワード・検索は変えていない。登録110件中この1件だけ決め手の言葉が変わった。テスト `tests/test_brand_own_spelling.py`（test_cashmere）。
-- **2026-12-16: ヤフオクに混ざる Yahoo!フリマ出品の説明文・写真の取得間隔を1秒に・フリマの 429 を1回再試行**: ヤフオクだけで109件リサーチしたら「[Yahoo!フリマ] 説明文取得エラー … 429」が489件（フリマ出品 約675件中）。ヤフオクの検索結果に混ざるフリマ出品（source は yahoo_auctions のまま）を
-  ヤフオクの間隔0秒で連続取得していたため。`main._wait_turn`: URL が paypayfleamarket.yahoo.co.jp なら source に関係なく yahoo_flea の間隔（1秒・前回のフリマ取得から）、ヤフオク本体は今までどおり0秒（間隔はフリマとヤフオクで別々）。
+- **2026-12-16: ヤフオクに混ざる Yahoo!フリマ出品の説明文・写真の取得間隔を空ける（同日 1秒 → 2秒）・フリマの 429 を1回再試行**: ヤフオクだけで109件リサーチしたら「[Yahoo!フリマ] 説明文取得エラー … 429」が489件（フリマ出品 約675件中）。ヤフオクの検索結果に混ざるフリマ出品（source は yahoo_auctions のまま）を
+  ヤフオクの間隔0秒で連続取得していたため。`main._wait_turn`: URL が paypayfleamarket.yahoo.co.jp なら source に関係なく yahoo_flea の間隔（2秒・前回のフリマ取得から）、ヤフオク本体は今までどおり0秒（間隔はフリマとヤフオクで別々）。
   説明文（`fetch_descriptions`・`_scan_keywords` の説明文ループ・`free_research._fetch_descriptions`）と写真URL（`_get_image_urls`）の全ループで使う。`yahoo_flea_market.get_description` は 429 なら10秒待って1回だけ再試行（`_get_item_page`）、
   連続3回失敗（`_GIVE_UP_AFTER`）で以降は再試行しない・成功でリセット・スキャン開始時に `reset_retry_state()`。テスト `tests/test_flea_interval.py`。
+  **同日 1秒 → 2秒**: 1秒でも直近のリサーチで 429 が 2,473件中286件出たため。フリマの商品ページの間隔は `yahoo_flea_market.ITEM_INTERVAL`（=2）の1か所にまとめ、
+  `DESCRIPTION_FETCHERS` / `IMAGE_FETCHERS` の yahoo_flea がこれを使う（本来の yahoo_flea もヤフオクに混ざるフリマも、説明文も写真URLも2秒）。429 時の10秒待ち1回再試行・連続3回で打ち切りはそのまま。
 - **2026-12-16: 仕入れ上限を「平均 × 50%」に**（ユーザー要望）: 検索ワードのモデルの仕入れ上限 = メルカリ売り切れ（型番かモデル名が合うもの・カテゴリー違い/キッズ/付属品だけ等は今までどおり外す）の
   **平均**（`free_research.summarize` の `mean`＝中央値と同じく10件以上なら上下10%を除いた分）× 割合。以前は中央値。売り切れ3件未満は今までどおり登録した相場 × 割合。
   `model_match.sold_market` の戻り値に `base`（上限のもと＝平均 or 登録相場）・`mean`・`max`/`min`（取れた売り切れ全部）・`used` を足し、上限・検索の上限・結果の registered.price は `base` を使う。
@@ -133,6 +135,12 @@
   **型番・モデル名（愛称）のあるモデル（タトラス アゴルド/ポリテアマ/CIMA、モンクレール ブルガリ、バラクータ G9 等18件）と ヴィヴィアンの傘2件（Vivienne Westwood 傘）は書き換えない**。
   登録110件中90件の words を画面の編集と同じ PUT /api/models/<id> で書き換えた（他の項目は変えず updated_at だけ更新。控え model_registry.json.bak-20261216-140511-brand-genre）。
   決め手の言葉は検索ワードからも作るので、検索ワードにしかなかった決め手（グッチ ブーツ のシマ・エルメス Tシャツ のボルデュック・ポールスミス コート のミニクーパー・バーバリー ロングコート のシェットランド 等）は消えた。
+  **同日追記（ユーザー決定）: 柄・シリーズ名（ボルデュック・シマ・ケリー・ミニクーパー・シグネチャー等）も例外（今の検索ワードのまま）**。エルメス Tシャツ(リボン柄) が「エルメス Tシャツ」だと
+  狙いの柄が検索に入らず激減したため。上で書き換えた5件（87441bd9ce エルメス Tシャツ(リボン柄)・3a922b716d グッチ ブーツ・ec8c04c10b エルメス ビニールバッグ(ケリー型…)・
+  155d809e82 ポールスミス ショート丈コート(ワゴンカー柄裏地)・a0c217e5ad コーチ トートバッグ(シグネチャー…)）の words を 控え bak-20261216-140511-brand-genre の書き換え前に戻した
+  （PUT /api/models/<id>・words だけ。戻す前の控え model_registry.json.bak-20261216-172821-pattern-restore）。決め手の言葉（ボルデュック・シマ・ケリー・不思議の国・ミニクーパー・シグネチャー）も戻った。
+  `otakara_import.clean_words` は柄・シリーズ名を一般的でない言葉として見るので、残っていれば今までのルール（3個まで）になる（`tests/test_otakara_import.py` の test_pattern_series_words）。
+  AI のプロンプトも「名前のある柄・シリーズ名は愛称と同じく入れてよい・名前の無い柄・素材・細部は入れない」に。
   英字版のライン名（GIORGIO ARMANI の ARMANI・BURBERRY BLACK LABEL の BLACK）が決め手にならないよう `_EXTRA_BRAND_SPELLINGS` に アルマーニ・バーバリーのつづりを足した。
   お宝図鑑の取り込み `otakara_import.clean_words` も同じルール: 色・性別・ムッシュ・デカ等を外したあと、全部の言葉に型番・一般的でない言葉（model_match の `_GENERIC_SQ`/`_is_generic_part`）が無ければ
   `brand_genre_words` で「ブランド ジャンル」の2語（ライン名の表 `LINE_BRANDS`・ジャンルは投稿のアイテム名か言葉の中のアイテム語を `simple_genre` で一般的な言い方に）、あれば今までどおり3個まで。AI のプロンプトも同じルールに。テスト `tests/test_otakara_import.py`。

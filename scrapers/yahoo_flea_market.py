@@ -104,6 +104,11 @@ def get_cheap_listings(
         return []
 
 
+# 商品ページ（説明文・写真URL）を続けて取るときの間隔（秒）。本来の Yahoo!フリマ（yahoo_flea）も、ヤフオクの検索結果に混ざる
+# フリマ出品（URL が paypayfleamarket.yahoo.co.jp）も、説明文も写真URLもこの1か所の値を使う（main.DESCRIPTION_FETCHERS /
+# IMAGE_FETCHERS の yahoo_flea → main._wait_turn）。2026-12-16: 1秒でも 429 が 2,473件中286件出たので 1 → 2秒に。
+ITEM_INTERVAL = 2
+
 # 説明文の取得で 429（混雑）が返ったら _RETRY_WAIT 秒待って1回だけ再試行する（2026-12-16）。
 # 再試行しても 429 の失敗が連続 _GIVE_UP_AFTER 回続いたら、以降は再試行しない（毎回10秒待ち続けないように）。
 # 1回でも取得できたらリセット。スキャン開始時にも reset_retry_state() でリセットする（yahoo_auctions._get と同じ考え方）。
