@@ -135,6 +135,8 @@ def main() -> int:
             item["words_old"] = old[-20:]
         if e.get("category"):
             item["category"] = dict(e["category"])     # メルカリのカテゴリー（2026-12-04）
+        if e.get("look_point"):
+            item["look_point"] = str(e["look_point"])  # 見分けるポイント（2026-12-16）
         item["photos"] = photos
         entries.append(item)
 

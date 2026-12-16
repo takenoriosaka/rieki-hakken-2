@@ -146,6 +146,8 @@ function mrRowHtml(e) {
         <input type="number" class="text-in" id="mrEditPrice" value="${esc(e.price)}" min="500" step="500" placeholder="相場（円）" aria-label="相場（円）">
         <div class="mr-field-wide"><label class="field-label" for="mrEditWords">検索ワード <small>「、」か改行で区切る。型番もここに入れてください</small></label>
           <textarea class="text-in mr-area" id="mrEditWords" rows="2">${esc((e.words || []).join('、'))}</textarea></div>
+        <div class="mr-field-wide"><label class="field-label" for="mrEditLook">見分けるポイント（写真で見える特徴を1行） <small>例：リボンの帯が交差する柄のTシャツ。色違いもOK。書くと、見つかった商品の写真を AI が見て、合わないものを「除外した商品」に入れます。空なら使いません</small></label>
+          <input type="text" class="text-in" id="mrEditLook" maxlength="120" value="${esc(e.look_point || '')}" placeholder="（空でもOK）"></div>
         <div class="mr-field-wide"><div class="field-label">カテゴリー <small>メルカリのカテゴリー（性別 &gt; 大分類 &gt; 小分類）。カテゴリーが違う出品を「除外した商品」に入れ、相場の計算からも外します（型番一致は外しません）。種類・袖・丈もここから自動で決めます（保存後に反映）</small></div>
           ${mrCatSelects(mrCatInit(e))}</div>
         <div class="mr-field-wide"><div class="field-label">種類・形 <small>違う種類（ジャケットを探しているのにベスト など）を外すのに使います。「おまかせ」は名前や写真から自動で決めます</small></div>
@@ -168,6 +170,7 @@ function mrRowHtml(e) {
         ? `検索ワード：「${esc((e.words || []).join('」「') || '（なし）')}」`
         : `検索：「${esc([e.brand, e.query].filter(Boolean).join(' '))}」`}　／　写真 ${e.photos.length}枚</div>
       <div class="mr-meta" title="カテゴリーが違う出品を外すのに使います（✏️ 編集で変えられます）">カテゴリー：${e.category && e.category.text ? esc(e.category.text) : '<span class="hint">未設定（✏️ 編集で選べます）</span>'}</div>
+      ${e.look_point ? `<div class="mr-meta" title="見つかった商品の写真を AI が見て、この特徴に合うか確かめます（✏️ 編集で変えられます）">見分けるポイント：${esc(e.look_point)}</div>` : ''}
       ${e.shape && e.shape.text ? `<div class="mr-meta" title="違う種類・形の出品を外すのに使います（✏️ 編集で変えられます）">種類・形：${esc(e.shape.text)}${mrShapeSrc(e)}</div>` : ''}
       ${e.rejected ? `<div class="mr-meta">「違う」を押した出品 <b>${e.rejected}</b>件（次から出しません）</div>` : ''}
       ${mrLearnHtml(e)}
@@ -421,6 +424,7 @@ async function mrSaveEdit(id) {
   const d = await mrApi('PUT', `/api/models/${encodeURIComponent(id)}`, {
     brand: $('mrEditBrand').value, name: $('mrEditName').value, query: $('mrEditQuery').value, price: $('mrEditPrice').value,
     words: $('mrEditWords').value,
+    look_point: $('mrEditLook').value,
     category: mrCatValue(),
     shape: Object.fromEntries([...document.querySelectorAll('[data-mr-shape]')].map(el => [el.dataset.mrShape, el.value]).filter(([, v]) => v)) });
   if (!d.ok) { $('mrEditMsg').textContent = d.error || '保存できませんでした'; return; }

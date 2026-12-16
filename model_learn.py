@@ -949,6 +949,13 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
             r["excluded"] = {"reason": reason, "by": "text", "text": tok}
             stats["text_excluded"] += 1
             print(f"    [除外・文章] {reason}: {d.item.title[:60]}")
+    # 見分けるポイント（2026-12-16）: 上限内の A 以外を AI で「合う / 合わない / わからない」。判定したものは下の画像の確認を省く
+    if e.get("look_point"):
+        import look_judge
+        try:
+            look_judge.apply(e, deals, settings, rights, step=step, should_stop=should_stop)
+        except Exception as ex:
+            print(f"  [見分けるポイント] エラー（飛ばして続けます）: {type(ex).__name__}: {ex}")
     # 画像: 文章で残った 上限内の B・C（正しい例にとても似ているものは除く）
     if not settings.get("model_shape_image_check", True):
         return
@@ -956,6 +963,8 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
     targets = [d for d in deals if d.item.image_url and not d.free_info["registered"].get("excluded")
                and d.free_info["registered"].get("tier") in ("B", "C", None) and not d.free_info["registered"].get("over_cap")
                and d.item.url not in rights and (d.free_info["registered"].get("sim_right") or 0) < strong
+               # 見分けるポイントで判定した候補・今まで捨てていた候補（look_only）は見ない（2026-12-16）
+               and not d.free_info["registered"].get("look") and not d.free_info["registered"].get("look_only")
                # カテゴリーがモデルと同じ小分類 → 種類・袖は確かめ済み。丈・ブーツの高さを見ないモデルなら画像は省く（時間の短縮）
                and not (d.free_info["registered"].get("category_same") and not sh.get("length") and not sh.get("boot"))]
     n_same = sum(1 for d in deals if d.free_info["registered"].get("category_same"))

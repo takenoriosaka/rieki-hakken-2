@@ -380,6 +380,8 @@ def add_entry(fields: dict, photos: list[bytes], allow_no_photo: bool = False) -
         "updated_at": _now(),
     }
     _set_lists(entry, fields)
+    if fields.get("look_point"):
+        _set_look_point(entry, fields.get("look_point"))
     import categories
     cat = categories.clean(fields.get("category")) if fields.get("category") else categories.guess(entry)
     if cat:
@@ -418,6 +420,8 @@ def update_entry(entry_id: str, fields: dict) -> dict:
                 e["category"] = c
             else:
                 e.pop("category", None)
+        if "look_point" in fields:
+            _set_look_point(e, fields.get("look_point"))
         if "shape" in fields:
             import model_learn
             sh = model_learn.clean_shape(fields.get("shape"))
@@ -429,6 +433,16 @@ def update_entry(entry_id: str, fields: dict) -> dict:
         e["updated_at"] = _now()
         save(data)
         return _public(e)
+
+
+def _set_look_point(e: dict, v) -> None:
+    """見分けるポイント（写真で見える特徴を1行。2026-12-16）。空なら項目ごと消す"""
+    import look_judge
+    s = look_judge.clean_point(v)
+    if s:
+        e["look_point"] = s
+    else:
+        e.pop("look_point", None)
 
 
 def add_photos(entry_id: str, photos: list[bytes]) -> dict:
@@ -500,6 +514,7 @@ def _public(e: dict) -> dict:
     return {"id": e["id"], "brand": e["brand"], "name": e["name"], "query": e.get("query", ""),
             "price": e["price"], "enabled": bool(e.get("enabled", True)),
             "words": list(e.get("words") or []),
+            "look_point": str(e.get("look_point") or ""),
             "category": _category_public(e),
             "photos": [p["file"] for p in e.get("photos", [])]}
 
@@ -1329,6 +1344,8 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
     import image_judge
     model_learn.reset_stats()
     image_judge.reset()
+    import look_judge
+    look_judge.reset_stats()
     _img_mode = image_judge.resolve(settings)
     if settings.get("model_shape_image_check", True):
         print(f"[画像の判定] {image_judge.label(_img_mode)}"
@@ -1391,6 +1408,14 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
             import model_learn
             print(model_learn.summary_line())
             stats["learn"] = dict(model_learn.stats)
+            import look_judge
+            ls = look_judge.stats
+            if ls["checked"] or ls["failed"]:
+                print(f"[見分けるポイント] AIで確認 {ls['checked']}件（新しく {ls['new']}件・保存済み {ls['cached']}件）→ 合う {ls['yes']}件・"
+                      f"合わない {ls['no']}件・わからない {ls['unsure']}件"
+                      + (f"・答えなし {ls['failed']}件" if ls["failed"] else "")
+                      + (f" / 上限の件数を超えて見なかった {ls['skipped_over_max']}件" if ls["skipped_over_max"] else ""))
+                stats["look"] = dict(ls)
             import image_judge
             if image_judge.resolve(settings) == "precise":
                 print(image_judge.summary_line())
@@ -1792,6 +1817,29 @@ def _touch_live(live) -> None:
             live.version += 1
 
 
+def _settle_look_only(deals: list, counts: dict, live=None) -> list:
+    """似ている度が weak 未満で、見分けるポイントの確認のためだけに残した候補（look_only）を片付ける（2026-12-16）:
+    AI が「合う」と答えたものだけ C として残し、それ以外（合わない・わからない・答えなし・ほかの理由で除外）は今までどおり出さない"""
+    import look_judge
+    out = []
+    for d in deals:
+        r = d.free_info["registered"]
+        if not r.get("look_only"):
+            out.append(d)
+            continue
+        if (r.get("look") or {}).get("verdict") == "yes" and not r.get("excluded"):
+            r.pop("look_only", None)
+            counts["C"] += 1                  # look_only は上限内だけ
+            stats["cand_C"] += 1
+            stats["look_added"] = stats.get("look_added", 0) + 1
+            out.append(d)
+            if live:
+                live.deal(d)
+        else:
+            look_judge.stats["dropped"] += 1
+    return out
+
+
 def is_words_deal(d) -> bool:
     """検索ワード・型番で探したモデルの結果か（仕入れ上限だけで判定する。利益額で落とさない）"""
     return bool(((d.free_info or {}).get("registered") or {}).get("tier"))
@@ -1946,6 +1994,8 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
     deals: list[Deal] = []
     counts = {"A": 0, "B": 0, "C": 0}
     n_over = 0
+    # 見分けるポイント（2026-12-16）があるモデルは、似ている度が weak 未満の候補も AI に見せる（look_only の印。合わなければ後で落とす）
+    look_wide = bool(e.get("look_point")) and settings.get("model_look_check", True)
     for it in kept:
         inf = info[it.url]
         best_sim, best_file = -1.0, (refs[0][0] if refs else "")
@@ -1964,15 +2014,20 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                 best_sim, best_file = sim_right, right_file
                 model_learn.stats["right_boost"] += 1
         tier = inf["tier"]
+        look_only = False
         if not tier:
             if best_sim < weak:
-                continue
+                if not look_wide:
+                    continue
+                look_only = True
             # 写真が似ていても、別のモデルの型番（タトラスの MTA17A4289 等）が書かれていれば別物
             if other_number(it.title + "\n" + (descs.get(it.url, "") or ""), e, num_pats):
-                stats["c_other_number"] = stats.get("c_other_number", 0) + 1
+                if not look_only:
+                    stats["c_other_number"] = stats.get("c_other_number", 0) + 1
                 continue
             tier, inf = "C", {"tier": "C", "hit": "", "where": ""}
-        stats[f"cand_{tier}"] += 1
+        if not look_only:
+            stats[f"cand_{tier}"] += 1
         market = MarketPrice(keyword=label, avg_price=mk["base"], median_price=mk["base"], min_price=mk["base"],
                              max_price=mk["base"], sample_count=mk["n"])
         # 足切りは仕入れ上限だけで行う（利益額・相場の20%未満の確認・写真の傷汚れでは落とさない）
@@ -1985,9 +2040,12 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
         auction = bool(it.is_auction)
         bid_cap = cap - buy_ship if auction else None
         over = is_over_cap(total_buy, cap)
-        n_over += over
-        if not over:
-            counts[tier] += 1
+        if look_only and (over or not it.image_url):
+            continue      # 上限を超えている・写真が無い → AI で見ないので今までどおり出さない
+        if not look_only:
+            n_over += over
+            if not over:
+                counts[tier] += 1
         level = "strong" if best_sim >= strong else ("weak" if best_sim >= weak else "none")
         deal.brand = brand
         deal.model = inf["hit"] if tier == "A" else ""
@@ -2006,6 +2064,8 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                            "shipping_note": ship_note, "shipping_known": ship_known, "auction": auction, "bid_cap": bid_cap, "over_cap": over,
                            "sim_right": round(sim_right, 3) if sim_right >= 0 else None},
         }
+        if look_only:
+            deal.free_info["registered"]["look_only"] = True
         if sim_wrong >= weak and sim_wrong > best_sim:
             # 「違う」にした出品の写真のほうが、登録写真・「正しい」の写真より似ている → 消さずに順位を下げる
             deal.free_info["registered"]["learn"] = {
@@ -2013,7 +2073,7 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                 "wrong_photo": wrong_file}
             model_learn.stats["demoted"] += 1
         deals.append(deal)
-        if live:
+        if live and not look_only:
             live.deal(deal)
     # 4.5) キッズ・付属品だけ・小物（タイトル。A も対象: 「AGORDO 保存袋のみ」等）→ 除外した商品へ（2026-12-09）
     import categories
@@ -2031,6 +2091,8 @@ def _scan_words(page, g: dict, settings: dict, sources, index: int, total: int, 
                           should_stop=should_stop)
     except Exception as ex:
         print(f"  [種類・形と学習] 当てはめでエラー（飛ばして続けます）: {type(ex).__name__}: {ex}")
+    if look_wide:
+        deals = _settle_look_only(deals, counts, live)
     for deal in deals:
         r = deal.free_info["registered"]
         if r.get("excluded"):

@@ -144,6 +144,30 @@
   英字版のライン名（GIORGIO ARMANI の ARMANI・BURBERRY BLACK LABEL の BLACK）が決め手にならないよう `_EXTRA_BRAND_SPELLINGS` に アルマーニ・バーバリーのつづりを足した。
   お宝図鑑の取り込み `otakara_import.clean_words` も同じルール: 色・性別・ムッシュ・デカ等を外したあと、全部の言葉に型番・一般的でない言葉（model_match の `_GENERIC_SQ`/`_is_generic_part`）が無ければ
   `brand_genre_words` で「ブランド ジャンル」の2語（ライン名の表 `LINE_BRANDS`・ジャンルは投稿のアイテム名か言葉の中のアイテム語を `simple_genre` で一般的な言い方に）、あれば今までどおり3個まで。AI のプロンプトも同じルールに。テスト `tests/test_otakara_import.py`。
+- **2026-12-16: 「探す」を37件に絞った・見分けるポイント（`look_point`）で無料AIが絞る**（ユーザー決定）:
+  試験（ヤフオク「エルメス Tシャツ」150件からリボン柄を探す・目視の正解22件）で Apple Vision の似ている度 3/22、Mac内AI（Ollama qwen3-vl:8b-instruct に柄を直接聞く）19/22・誤認識0、
+  Claude 22/22・誤認識0。無料AIの取りこぼし3件はすべて長袖（「長袖はTシャツではない」と判断）。→ **無料AIを採用し、無料AIが活きるモデルに絞る**。
+  - 37件だけ「探す」オン・残り73件はオフ（削除はしない。画面と同じ PUT /api/models/<id> {enabled}。控え model_registry.json.bak-20261216-192441-focus37）:
+    柄・ロゴ・色が決め手の19件（87441bd9ce ec8c04c10b c7437a09cf 3a922b716d 4fee864229 d5c10aade3 a0c217e5ad 40169775f9 872db52a0c 98a3aebefa
+    f1e549a25b 9eba28ec60 9ed33714d4 31b50e3fa6 0caf433cdb aa4677f156 20ef9f3ff1 c3818e2c53 6edf5ec0bb）＋ 型番・モデル名が強い18件（タトラス・モンクレール ブルガリ・バラクータ G9・
+    カナダグース・ピレネックス・ボッテガ ラグソール・ロベルタ バゴンギ 等）。
+  - 柄・ロゴ・色の19件に `look_point`（写真で見える特徴を1行。例「ボルデュック（リボンの帯が交差する）柄。色違い可」）を入れ、
+    検索ワードに「カタカナブランド ジャンル」の2語が無いものに足した（エルメス Tシャツ・コーチ トートバッグ の2件。柄名を書いていない出品も AI で拾うため。英字版は足さない）。
+  - 画面: モデルの編集に「見分けるポイント（写真で見える特徴を1行）」の欄（120文字まで・空なら項目ごと消す＝機能は動かない）。一覧の行にも1行出す。
+    **model_share（みんなで共有）には送らない**（`_remote_doc` に入れない・受け取りでこの Mac の分を消さない）。export_models / models_sync（新しく取り込むモデルだけ）には入れる。
+  - `look_judge.py`: 検索ワードのモデル（`_scan_words`）で look_point があれば、上限内（over_cap でない）かつ A でない候補（B も、似ている度が weak 未満で今まで捨てていた候補も）を
+    `image_judge.resolve` の分岐で 無料=Ollama qwen3-vl / 精度優先=Claude（失敗した件は無料版）に、登録写真1枚目＋候補の1枚目の写真を見せて yes/no/unsure＋理由（日本語）の JSON で答えさせる。
+    プロンプトは試験の prompt.py を一般化（見分けるポイントを差し込む）し、**袖の長さ・色・撮り方・着用/平置きの違いは見分けるポイントに書かれていない限り問わない**（長袖の取りこぼし対策）。
+    - yes → 残す（B は B、それ以外は C。`registered.look` {verdict, reason}。カードに「AI: 水色地に茶色のボルデュック柄」の1行）。似ている度が weak 未満でも C に入れる。
+    - no → 除外（excluded.by = "look"・理由「見分けるポイントに合わないため（AI: …）」→「除外した商品」）。B でも除外。
+      **ただし似ている度が weak 未満で今まで捨てていた候補（`look_only`）は、yes 以外（no・unsure・答えなし・ほかの理由で除外）なら今までどおり出さない**（除外した商品が100件以上に増えるのを避けた。`model_match._settle_look_only`）。
+    - unsure・AI 失敗 → 今までのルール。判定した候補（と look_only）には「画像で種類・形の確認」（model_learn.image_check）を重ねない。
+    - 順番は B → C（似ている度の高い順）→ look_only。1モデル最大 150件（`settings.model_look_max`）。止める設定 `settings.model_look_check`（既定 True）。
+    - キャッシュ DB `model_look_cache`（出品URL＋写真URL＋look_point＋AIモデル名＋`PROMPT_VERSION`）。プロンプトを変えたら PROMPT_VERSION を上げる。
+    - ログ「[見分けるポイント] AIで確認 N件（新しく M件・平均 x秒）→ 合う a件・合わない b件・わからない c件」（モデルごと・最後に合計）。
+    - 呼び出しは model_learn.apply の中（覚えた除外ワード・カテゴリー・文章で外した後、画像の確認の前）。
+  - 試験150件を新しいプロンプトの無料AIで再判定: **22件中21件を拾い、誤認識1件**（前の無料AI 19/22・誤認識0）。長袖5件中4件を拾った（残る1件 46 は「交差する柄ではない」と誤答）。誤認識はロープ柄（紺地の綱の総柄）の半袖Tシャツ。150件で約18.6分（1件 平均 7.4秒・途中で遅くなる時間帯あり）。版1（柄の大きさ・角度の注意なし＋見分けるポイント「…斜めに交差する）柄のTシャツ…」）は 17/22・誤認識0 で、長袖を「斜めに交差する柄ではない」と落とした → 版2（PROMPT_VERSION 2）で「柄の大きさ・密度・角度は問わない」を足し、見分けるポイントをユーザー案どおり「ボルデュック（リボンの帯が交差する）柄。色違い可」にした。見分けるポイントに書いた言葉は AI が厳しく見るので、違ってよい点（袖・柄の向き等）を狭める言葉は入れないこと。
+  テスト `tests/test_look_point.py`。
 - **2026-12-08: 一致した言葉の表示を書いたままの形に**: `name_terms` の要素は `Term`（値は照合用の _squash 済みの形＝照合は今までどおり、`.display` は NFKC・長音そのまま・前後のカッコ除去）。`match_name`/`classify` は表示の形（ロングブーツ）を返す（以前は「ロングブツ」が画面に出ていた）。前の版で保存した結果（カードの一致の言葉・ログの「モデル名として見る言葉」）は app の `_fix_matched` / `_fix_logs`（起動時の last_result 読み込み・履歴）で直す。テスト `tests/test_term_display.py`。
 - **検索ワード・型番で探す（2026-11-30。型番・除外ワードの欄は 2026-12-08 に削除＝上）**: 登録に任意の `words`（検索ワード）・`numbers`（型番。年式違いもまとめて）・`exclude`（除外ワード）。
   画面は登録フォームと編集に3つの欄（「、」か改行区切り）。どれかがあるモデルは1モデル1組で `_scan_words`: 検索ワード＋型番（末尾 -D を除いた形）で
@@ -263,6 +287,7 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
 - `arbitrage.db` - SQLiteキャッシュ・履歴DB（gitignore済み）
 - `ocr_reader.py` - 写真のタグから型番を無料で読む（Mac 内蔵の OCR = Apple Vision。説明文にも型番が無い出品が対象。結果は photo_ocr_cache）
 - `photo_reader.py` - 写真AI確認（有料・Claude API。既定オフ）。OCR でも型番が無い出品のタグ読み取りと、案件の傷・汚れ判定。結果は photo_read_cache / photo_inspect_cache
+- `look_judge.py` - 見分けるポイント（look_point）を AI に確かめさせる（2026-12-16。yes/no/unsure・キャッシュ model_look_cache）
 - `image_judge.py` - 画像の判定モード（無料=Mac内AI / 精度優先=Claude API。2026-12-16）。分岐の `resolve` と Claude での見比べ `ask_compare`（API 呼び出しは photo_reader を流用）
 - `set_api_key.command` - Claude の API キーを `.env` に登録する（ダブルクリック。キー自体は含まない）
 - `.env` - `ANTHROPIC_API_KEY`（写真から型番を読む機能を使うときだけ。gitignore済み。キーを絶対にコミットしないこと）

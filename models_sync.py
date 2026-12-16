@@ -96,6 +96,9 @@ def _clean(se: dict) -> dict | None:
             e["category"] = c
     except Exception:
         pass
+    lp = _str(se.get("look_point"), 120)       # 見分けるポイント（2026-12-16。新しく取り込むモデルだけ）
+    if lp:
+        e["look_point"] = lp
     e["photos"] = photos
     return e
 

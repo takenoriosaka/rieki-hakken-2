@@ -795,6 +795,9 @@ function learnNoteHtml(d, reg) {
   if (reg.excluded && !isRighted(d)) out.push(`<div class="learn-note ex">🚫 除外：${esc(reg.excluded.reason)}</div>`);
   const lr = reg.learn || {};
   if (lr.right_before) out.push('<div class="learn-note ok">✓ 前に「正しい」にした商品です</div>');
+  // 見分けるポイントに合うと AI が答えた理由（2026-12-16）
+  const lk = reg.look || {};
+  if (lk.verdict === 'yes' && !reg.excluded) out.push(`<div class="learn-note ok">AI: ${esc(lk.reason || '見分けるポイントに合っています')}</div>`);
   // 写真の似かたは出さない（「違う」の写真に似ている → 中立な言い方に置きかえる）
   if (lr.demoted) {
     const note = String(lr.note || '');

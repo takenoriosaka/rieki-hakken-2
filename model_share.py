@@ -317,8 +317,8 @@ def _apply_remote(hub: _Hub, local: dict | None, r: dict) -> dict | None:
         words = list((local or {}).get("words") or [])
     if words:
         out["words"] = words[:model_match._LIST_MAX]
-    for k in ("shape", "shape_photo", "category"):
-        # 種類・形（この Mac で選んだ・推定したもの）・カテゴリーは共有しない。共有の内容で上書きしても消さない（2026-12-04）
+    for k in ("shape", "shape_photo", "category", "look_point"):
+        # 種類・形（この Mac で選んだ・推定したもの）・カテゴリー・見分けるポイント（2026-12-16）は共有しない。共有の内容で上書きしても消さない（2026-12-04）
         if (local or {}).get(k):
             out[k] = local[k]
     return out
