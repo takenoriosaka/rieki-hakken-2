@@ -218,7 +218,7 @@ stats = {
     "seconds": 0.0,    # 写真の取得・API にかかった時間（秒）
     "stopped": False,  # 料金上限で写真の確認を止めたか
 }
-_session = {"settings": dict(DEFAULTS), "disabled": "", "client": None}
+_session = {"settings": dict(DEFAULTS), "disabled": "", "client": None, "last_error": ""}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -576,10 +576,17 @@ def download_bytes(url: str) -> bytes | None:
 def _download(url: str, max_edge: int) -> tuple[str, int] | None:
     """写真をダウンロードして長辺 max_edge 以下に縮小し、(base64 の JPEG, 推定トークン数) を返す。
     ログインなし（Cookie 等は使わない）。失敗したら None"""
-    from PIL import Image
     data = download_bytes(url)
     if data is None:
         return None
+    return encode_image(data, max_edge, url)
+
+
+def encode_image(data: bytes, max_edge: int, name: str = "") -> tuple[str, int] | None:
+    """写真のバイト列を長辺 max_edge 以下の JPEG にして (base64, 推定トークン数) を返す。読めなければ None。
+    画像の判定の精度優先モード（image_judge）でも使う"""
+    from PIL import Image
+    url = name or "写真"
     try:
         img = Image.open(io.BytesIO(data))
         img = img.convert("RGB")
@@ -603,20 +610,26 @@ def _client():
     return _session["client"]
 
 
-def _call_api(model: str, content: list):
-    """Messages API を1回呼ぶ。エラーなら None（キャッシュせず次回再試行）"""
+def _call_api(model: str, content: list, system: str | None = None, schema: dict | None = None,
+              effort: str | None = None, track: bool = True):
+    """Messages API を1回呼ぶ。エラーなら None（キャッシュせず次回再試行）。
+    system / schema / effort を渡すと写真AI確認以外の用途（画像の判定の精度優先モード = image_judge）にも使える。
+    track=False: 写真AI確認の統計・料金・「このスキャンで止める」に数えない（料金は usage_yen で呼んだ側が数える）。
+    エラーの種類は _session["last_error"]（auth / permission / rate / status / connection）"""
     import anthropic
     kwargs = dict(
         model=model,
         max_tokens=_MAX_TOKENS,
-        system=_SYSTEM,
+        system=_SYSTEM if system is None else system,
         messages=[{"role": "user", "content": content}],
         output_config={
-            "effort": str(_settings("photo_read_effort")),
-            "format": {"type": "json_schema", "schema": _SCHEMA},
+            "effort": str(effort or _settings("photo_read_effort")),
+            "format": {"type": "json_schema", "schema": _SCHEMA if schema is None else schema},
         },
     )
-    stats["api_calls"] += 1
+    _session["last_error"] = ""
+    if track:
+        stats["api_calls"] += 1
     try:
         client = _client()
         if model in _FALLBACK_MODELS:
@@ -626,31 +639,50 @@ def _call_api(model: str, content: list):
         else:
             resp = client.messages.create(**kwargs)
     except anthropic.AuthenticationError:
+        _session["last_error"] = "auth"
+        if not track:
+            print("      [画像の判定] APIキーが無効です（set_api_key.command で登録し直してください）")
+            return None
         _session["disabled"] = "APIキーが無効です"
         print("    [写真読み取り] APIキーが無効です。set_api_key.command で登録し直してください"
               "（このスキャンでは写真読み取りを止めます）")
         return None
     except anthropic.PermissionDeniedError as e:
+        _session["last_error"] = "permission"
+        if not track:
+            print(f"      [画像の判定] API の利用が許可されていません: {_safe(e)}")
+            return None
         _session["disabled"] = "APIキーに権限がありません"
         print(f"    [写真読み取り] API の利用が許可されていません: {_safe(e)}（このスキャンでは止めます）")
         return None
     except anthropic.RateLimitError as e:
-        stats["errors"] += 1
-        print(f"      [写真読み取り] API の利用制限に達しました（次回再試行）: {_safe(e)}")
+        _session["last_error"] = "rate"
+        stats["errors"] += 1 if track else 0
+        print(f"      [{'写真読み取り' if track else '画像の判定'}] API の利用制限に達しました（次回再試行）: {_safe(e)}")
         return None
     except anthropic.APIStatusError as e:
-        stats["errors"] += 1
-        print(f"      [写真読み取り] API エラー {e.status_code}（次回再試行）: {_safe(e)}")
+        _session["last_error"] = "status"
+        stats["errors"] += 1 if track else 0
+        print(f"      [{'写真読み取り' if track else '画像の判定'}] API エラー {e.status_code}（次回再試行）: {_safe(e)}")
         return None
     except anthropic.APIConnectionError as e:
-        stats["errors"] += 1
-        print(f"      [写真読み取り] API に接続できません（次回再試行）: {type(e).__name__}")
+        _session["last_error"] = "connection"
+        stats["errors"] += 1 if track else 0
+        print(f"      [{'写真読み取り' if track else '画像の判定'}] API に接続できません（次回再試行）: {type(e).__name__}")
         return None
-    u = resp.usage
+    if track:
+        stats["cost_yen"] += usage_yen(model, resp)
+    return resp
+
+
+def usage_yen(model: str, resp) -> float:
+    """API の応答の使用量 → 概算料金（円）"""
+    u = getattr(resp, "usage", None)
+    if u is None:
+        return 0.0
     in_tokens = ((u.input_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
                  + (getattr(u, "cache_read_input_tokens", 0) or 0))
-    stats["cost_yen"] += _yen(model, in_tokens, u.output_tokens or 0)
-    return resp
+    return _yen(model, in_tokens, u.output_tokens or 0)
 
 
 def _yen(model: str, in_tokens: int, out_tokens: int) -> float:

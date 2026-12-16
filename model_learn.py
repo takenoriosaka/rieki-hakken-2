@@ -736,13 +736,19 @@ def image_verdict(res: dict, sh: dict) -> str:
     return ""
 
 
-def image_check(e: dict, sh: dict, cands: list, points: list[str], should_stop=None, on_step=None) -> dict[str, dict]:
-    """cands: [(出品URL, 写真URL)] → {出品URL: {"exclude": 理由, "point": bool}}。Ollama が無ければ {}"""
+def image_check(e: dict, sh: dict, cands: list, points: list[str], should_stop=None, on_step=None,
+                mode: str = "free") -> dict[str, dict]:
+    """cands: [(出品URL, 写真URL)] → {出品URL: {"exclude": 理由, "point": bool}}。
+    mode（image_judge.resolve）: "free" = Mac内AI（Ollama。無ければ {}）/ "precise" = Claude API（2026-12-16。
+    判定基準・出力の形は Mac内AI と同じ。失敗した件は Mac内AI で判定し直す）。キャッシュはモードで分ける"""
+    import image_judge
     import local_inspector
     import photo_reader
     if not cands:
         return {}
-    if not ai_ok():
+    precise = mode == "precise"
+    free_ok = ai_ok()
+    if not precise and not free_ok:
         stats["image_skipped"] = "Mac内AI（Ollama）が使えないため、画像での確認は飛ばしました"
         return {}
     ref_file = (e.get("photos") or [{}])[0].get("file", "")
@@ -750,44 +756,82 @@ def image_check(e: dict, sh: dict, cands: list, points: list[str], should_stop=N
     if not ref_path:
         return {}
     with open(ref_path, "rb") as f:
-        ref_b64 = local_inspector.prepare_image(f.read(), 448)
-    if not ref_b64:
+        ref_raw = f.read()
+    ref_b64 = local_inspector.prepare_image(ref_raw, 448) if free_ok else None
+    ref_cl = image_judge.encode(ref_raw) if precise else None
+    if precise and not ref_cl:
+        precise = False
+    if not precise and not ref_b64:
         return {}
     _shape_cache_init()
     pts = [p for p in points if p][:5]
     system = _IMG_SYSTEM + (_POINTS_ADD.format(points="\n".join(f"- {p}" for p in pts)) if pts else "")
     schema = _img_schema(bool(pts))
+    prompt = "Image 1 = reference, Image 2 = candidate. Answer in JSON."
+    # 無料版のキーは今までどおり（保存済みの判定を使い回す）。精度優先はモードとモデル名を入れて別のキーにする
     sig = hashlib.sha1(json.dumps([_SHAPE_VERSION, ref_file, local_inspector._settings("photo_local_model"), pts],
                                   ensure_ascii=False).encode()).hexdigest()[:12]
+    sig_p = hashlib.sha1(json.dumps([_SHAPE_VERSION, ref_file, "precise", image_judge.PRECISE_MODEL, pts],
+                                    ensure_ascii=False).encode()).hexdigest()[:12]
     out: dict[str, dict] = {}
     started = time.time()
+    calls0, yen0 = image_judge.stats["calls"], image_judge.stats["yen"]
     for i, (url, img_url) in enumerate(cands):
         if should_stop and should_stop():
             break
-        key = f"{e['id']}|{sig}|{img_url}"
-        res = _shape_cache_get(key)
-        if res is not None:
-            stats["image_cached"] += 1
-        else:
-            if on_step:
-                on_step(i + 1, len(cands))
-            raw = photo_reader.download_bytes(img_url)
-            b64 = local_inspector.prepare_image(raw, 448) if raw else None
-            if not b64:
+        res, raw, stepped = None, None, False
+        if precise and image_judge.usable():
+            key_p = f"{e['id']}|{sig_p}|{img_url}"
+            res = _shape_cache_get(key_p)
+            if res is not None:
+                stats["image_cached"] += 1
+                image_judge.stats["cached"] += 1
+            else:
+                if on_step:
+                    on_step(i + 1, len(cands))
+                    stepped = True
+                raw = photo_reader.download_bytes(img_url)
+                cand = image_judge.encode(raw)
+                if not cand:
+                    continue
+                res = image_judge.ask_compare(ref_cl, cand, system, schema, prompt)
+                if res:
+                    _shape_cache_put(key_p, res)
+                else:
+                    image_judge.stats["fallback"] += 1
+                    print(f"      [画像の判定] Claude API で判定できなかったので"
+                          + ("無料版（Mac内AI）で判定します" if free_ok else "、この件は確認しません（Mac内AI も使えません）")
+                          + f": {url}")
+        if res is None:
+            if not (free_ok and ref_b64):
                 continue
-            t0 = time.time()
-            res = local_inspector.chat("Image 1 = reference, Image 2 = candidate. Answer in JSON.", [ref_b64, b64], schema,
-                                       system=system, timeout=120)
-            stats["image_calls"] += 1
-            stats["image_seconds"] += time.time() - t0
-            if not res:
-                continue
-            _shape_cache_put(key, res)
+            key = f"{e['id']}|{sig}|{img_url}"
+            res = _shape_cache_get(key)
+            if res is not None:
+                stats["image_cached"] += 1
+            else:
+                if on_step and not stepped:
+                    on_step(i + 1, len(cands))
+                if raw is None:
+                    raw = photo_reader.download_bytes(img_url)
+                b64 = local_inspector.prepare_image(raw, 448) if raw else None
+                if not b64:
+                    continue
+                t0 = time.time()
+                res = local_inspector.chat(prompt, [ref_b64, b64], schema, system=system, timeout=120)
+                stats["image_calls"] += 1
+                stats["image_seconds"] += time.time() - t0
+                if not res:
+                    continue
+                _shape_cache_put(key, res)
         stats["image_checked"] += 1
         out[url] = {"exclude": image_verdict(res, sh), "point": bool(pts) and res.get("wrong_point") == "yes", "raw": res}
     if stats["image_calls"]:
         print(f"  [画像で種類・形の確認] {len(out)}件（新しく AI で見た {stats['image_calls']}件・1件 平均 "
               f"{stats['image_seconds'] / max(1, stats['image_calls']):.1f}秒・合計 {time.time() - started:.0f}秒）")
+    if mode == "precise":
+        print(f"  [画像の判定] 精度優先（Claude API）{image_judge.stats['calls'] - calls0}件・"
+              f"約¥{image_judge.stats['yen'] - yen0:,.0f}（このモデル・確認した {len(out)}件）")
     return out
 
 
@@ -923,10 +967,13 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
     targets = targets[:IMAGE_MAX]
     label = f"{e['brand']} {e['name']}"
 
+    import image_judge
+    mode = image_judge.resolve(settings)   # 画像の判定: 無料（Mac内AI）/ 精度優先（Claude API）の分岐はここだけ
+
     def on_step(done, n):
         if step:
-            step(f"{label}：写真で種類・形を確認中（{done}/{n}・Mac内AI）")
-    res = image_check(e, sh, [(d.item.url, d.item.image_url) for d in targets], points, should_stop, on_step)
+            step(f"{label}：写真で種類・形を確認中（{done}/{n}・{'有料AI' if mode == 'precise' else 'Mac内AI'}）")
+    res = image_check(e, sh, [(d.item.url, d.item.image_url) for d in targets], points, should_stop, on_step, mode=mode)
     for d in targets:
         v = res.get(d.item.url)
         if not v:

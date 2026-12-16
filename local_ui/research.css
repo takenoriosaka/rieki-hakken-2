@@ -217,6 +217,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .seg-presets button { display: flex; flex-direction: column; align-items: center; padding: 10px 4px; line-height: 1.3; white-space: nowrap; }
 .seg-presets b { font-size: 15px; }
 .seg-presets span { font-size: 13px; opacity: .85; }
+.seg-presets.seg-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.seg-presets.seg-two button { white-space: normal; text-align: center; }
 .eta { margin-top: 10px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .eta span.on { color: var(--text); font-weight: 700; }
 .eta .hint { flex-basis: 100%; margin-top: 2px; }

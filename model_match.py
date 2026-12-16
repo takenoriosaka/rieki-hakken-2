@@ -1322,7 +1322,13 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
         free_research.ensure_aliases(g["brand"])
     # 種類・形が名前から分からないモデルは、登録写真から1回だけ推定しておく（Mac内AI がある Mac だけ・保存して使い回す）
     import model_learn
+    import image_judge
     model_learn.reset_stats()
+    image_judge.reset()
+    _img_mode = image_judge.resolve(settings)
+    if settings.get("model_shape_image_check", True):
+        print(f"[画像の判定] {image_judge.label(_img_mode)}"
+              + (f"・モデル {image_judge.PRECISE_MODEL}（料金がかかります）" if _img_mode == "precise" else ""))
     if settings.get("model_shape_image_check", True):
         try:
             model_learn.ensure_photo_shapes(entries)
@@ -1381,6 +1387,9 @@ def scan(req: dict, settings: dict, sources=None, progress=None, should_stop=Non
             import model_learn
             print(model_learn.summary_line())
             stats["learn"] = dict(model_learn.stats)
+            import image_judge
+            if image_judge.resolve(settings) == "precise":
+                print(image_judge.summary_line())
         except Exception:
             pass
         qh = stats.get("query_hits") if isinstance(stats.get("query_hits"), list) else []

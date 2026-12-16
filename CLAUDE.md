@@ -115,6 +115,17 @@
   根拠の1行は `model_match.buy_cap`（ログ「[仕入れ上限] メルカリ売り切れ N件: 最高・最低・平均・中央値 → 平均 ¥X × 50% → 仕入れ上限 ¥Y（送料込み）」。画面には出さない）。
   既定の割合 50%（`DEFAULT_BUY_RATIO`・app.py・model_reg.js の `MR_BUY_RATIO_DEFAULT`）。画面で保存した割合は localStorage のキーを `rieki-mr-buy-ratio-v3` に上げ、v1/v2 は消す（前に保存した 40% 等は一度だけ 50% に戻る）。
   画面の説明（仕入れ上限の欄・使い方案内）も「平均」に。テスト `tests/test_buy_cap_mean.py`。
+- **2026-12-16: 画像の判定モード（無料 / 精度優先）のスイッチ（まずオーナー専用）**: 画像認識を高度化していく第一歩。`settings.image_mode` = "free"（既定・Mac内AI）| "precise"（精度優先・Claude API・有料）。
+  画面はモデル登録「② リサーチ開始」の「仕入れ上限」の隣のカード「画像の判定」（無料 Mac内AI ／ 精度優先 有料AI・料金がかかります。精度優先のときは小さく「Claude API を使います。1回のリサーチで数百〜千円台かかることがあります」）。
+  選択は research.js の保存（`rieki-research-conditions-v1` の `image_mode`）で次回も覚える。リクエストの `image_mode` → app.py が settings に入れる。
+  出すのは `image_judge.precise_available()`（= `photo_reader.status()`: .env に ANTHROPIC_API_KEY があり .rieki_friend_mode が無い Mac）のときだけ（/api/options の `image_precise_available`）。それ以外は無料固定（届いても `image_judge.resolve` が "free"）。
+  分岐は `image_judge.resolve(settings)` の1か所（将来の DINOv2・19項目の詳細比較などもここで分ける）。今変わるのは `model_learn.image_check`（「外し方 → 画像」の候補写真と登録写真の見比べ）だけ:
+  精度優先なら Claude API（`image_judge.PRECISE_MODEL` = claude-opus-5-5、effort medium、写真は長辺768px）で、プロンプト（`_IMG_SYSTEM`・`_POINTS_ADD`）と出力の形（`_img_schema` に additionalProperties:false を足しただけ）・`image_verdict`・excluded の扱いは Mac内AI と同じ。
+  API 呼び出しは `photo_reader._call_api(..., system, schema, effort, track=False)`（写真AI確認の統計・料金上限・「止める」に数えない）・料金は `photo_reader.usage_yen`。
+  キャッシュ `model_shape_cache` は精度優先だけ別のキー（["precise", モデル名] を含む。無料版のキーは今までどおり）。API が失敗した件は無料版（Mac内AI）で判定し直してログに出す・APIキー無効/権限なしならこのリサーチの残りは無料版。
+  20件上限（`IMAGE_MAX`）などは同じ。ログはリサーチ開始時「[画像の判定] 精度優先（Claude API）・モデル …」、モデルごと・最後に「[画像の判定] 精度優先（Claude API）N件・約¥X」。
+  有料の写真AI確認（`photo_check_enabled`）とは別物（オンにしない）。登録写真から種類を推定（`guess_shape`）・「違う」の理由の学習は今までどおり Mac内AI。
+  実際の API で2件確認（ダウンジャケット vs ダウンベスト → clearly_different・vest、vs 別ブランドのダウンジャケット → same_kind。2件で約¥3.4・1件2〜5秒）。テスト `tests/test_image_mode.py`。
 - **2026-12-08: 一致した言葉の表示を書いたままの形に**: `name_terms` の要素は `Term`（値は照合用の _squash 済みの形＝照合は今までどおり、`.display` は NFKC・長音そのまま・前後のカッコ除去）。`match_name`/`classify` は表示の形（ロングブーツ）を返す（以前は「ロングブツ」が画面に出ていた）。前の版で保存した結果（カードの一致の言葉・ログの「モデル名として見る言葉」）は app の `_fix_matched` / `_fix_logs`（起動時の last_result 読み込み・履歴）で直す。テスト `tests/test_term_display.py`。
 - **検索ワード・型番で探す（2026-11-30。型番・除外ワードの欄は 2026-12-08 に削除＝上）**: 登録に任意の `words`（検索ワード）・`numbers`（型番。年式違いもまとめて）・`exclude`（除外ワード）。
   画面は登録フォームと編集に3つの欄（「、」か改行区切り）。どれかがあるモデルは1モデル1組で `_scan_words`: 検索ワード＋型番（末尾 -D を除いた形）で
@@ -155,7 +166,8 @@
     （「ダウン」だけは 袖ありだけ）→ 分からなければ 登録写真1枚目を AI で推定（リサーチ開始時に1回、`shape_photo` に保存。編集画面の「📷 写真から推定」でも）。
     shape / shape_photo は共有しない（model_share の取り込みでも消さない）。
   - 外し方: 覚えた除外ワード（A も対象）→ 文章（タイトル、種類の語が無ければ説明文の頭300字。自分の種類の語が先なら残す・〜付き/ライナー/2WAY は数えない。A は外さない）
-    → 画像（文章で残った 上限内の B・C（写真だけのモデルは全件）を 20件まで、候補写真と登録写真を AI に見比べさせ「明らかに違う」＋種類/袖/丈の具体的な食い違いのときだけ。1件 約6.5秒・DB `model_shape_cache` に保存）。
+    → 画像（文章で残った 上限内の B・C（写真だけのモデルは全件）を 20件まで、候補写真と登録写真を AI に見比べさせ「明らかに違う」＋種類/袖/丈の具体的な食い違いのときだけ。1件 約6.5秒・DB `model_shape_cache` に保存。
+      2026-12-16 から画像の判定モードが精度優先なら Claude API で見る＝下の 2026-12-16 の項）。
     外したものは消さずに `registered.excluded {reason, by: learned/text/image, text}` → 結果の一番下「除外した商品（理由つき）」。件数（tier_counts）には入れない。
     除外した商品の「正しい」→ 当たった言葉を「除外しない言葉」（allow）に（覚えた除外ワードならその言葉を忘れる）。
   - 学んだ内容はモデル一覧の行の「📚 学習した内容」に一覧（除外ワード・見分けポイント・除外しない言葉・お手本/違う例の写真と理由）、× で1件ずつ消せる（`/api/models/<id>/learn/delete`）。
@@ -233,6 +245,7 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
 - `arbitrage.db` - SQLiteキャッシュ・履歴DB（gitignore済み）
 - `ocr_reader.py` - 写真のタグから型番を無料で読む（Mac 内蔵の OCR = Apple Vision。説明文にも型番が無い出品が対象。結果は photo_ocr_cache）
 - `photo_reader.py` - 写真AI確認（有料・Claude API。既定オフ）。OCR でも型番が無い出品のタグ読み取りと、案件の傷・汚れ判定。結果は photo_read_cache / photo_inspect_cache
+- `image_judge.py` - 画像の判定モード（無料=Mac内AI / 精度優先=Claude API。2026-12-16）。分岐の `resolve` と Claude での見比べ `ask_compare`（API 呼び出しは photo_reader を流用）
 - `set_api_key.command` - Claude の API キーを `.env` に登録する（ダブルクリック。キー自体は含まない）
 - `.env` - `ANTHROPIC_API_KEY`（写真から型番を読む機能を使うときだけ。gitignore済み。キーを絶対にコミットしないこと）
 

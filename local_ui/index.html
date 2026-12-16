@@ -118,6 +118,11 @@
           <div class="num-box"><input type="number" id="mrBuyRatio" min="10" max="100" step="5" inputmode="numeric"><span>%</span></div>
           <div class="hint">例：売れ値の平均 5万円 × 50% ＝ 送料込み 2.5万円まで</div>
         </div>
+        <div class="cond-card" id="mrImageModeCard" hidden>
+          <h3>画像の判定 <small>写真で種類・形を確かめる</small></h3>
+          <div class="seg seg-presets seg-two" id="mrImageModeSeg"></div>
+          <div class="hint warn" id="mrImageModeNote" hidden>Claude API を使います。1回のリサーチで数百〜千円台かかることがあります</div>
+        </div>
         <div class="cond-card">
           <h3>取得件数 <small>仕入れ先ごと</small></h3>
           <div class="seg seg-presets" id="mrPerSourceSeg"></div>

@@ -358,11 +358,23 @@ function mrRenderResearch() {
   // 最低利益額は、検索ワード・型番の無いモデル（写真だけで探す）を調べるときだけ使うので、そのときだけ出す
   $('mrMinProfitCard').hidden = !mrTargetEntries().some(e => !mrUsesWords(e));
   $('mrBuyRatio').value = mrBuyRatio();
+  mrRenderImageMode();
   $('mrPerSourceSeg').innerHTML = PER_SOURCE_PRESETS.map(([n, label]) =>
     `<button type="button" class="${Number(cond.per_source) === n ? 'on' : ''}" data-mr-per="${n}"><b>${esc(label)}</b><span>${n}件</span></button>`).join('');
   $('mrSources').innerHTML = OPTIONS.sources.map(s =>
     `<label class="switch-line"><input type="checkbox" data-mr-source="${esc(s.key)}" ${state.sources.has(s.key) ? 'checked' : ''}> <span>${SOURCE_ICONS[s.key] || ''} ${esc(SOURCE_LABELS[s.key] || s.key)}</span></label>`).join('');
   mrRenderFinal();
+}
+// 画像の判定（2026-12-16）: 無料（Mac内AI）/ 精度優先（有料AI）。オーナーの Mac で API キーがあるときだけ出す
+function mrRenderImageMode() {
+  const card = $('mrImageModeCard');
+  const ok = !!(OPTIONS && OPTIONS.image_precise_available);
+  card.hidden = !ok;
+  if (!ok) return;
+  const precise = cond.image_mode === 'precise';
+  $('mrImageModeSeg').innerHTML = [['free', '無料', 'Mac内AI'], ['precise', '精度優先', '有料AI・料金がかかります']].map(([v, b, s]) =>
+    `<button type="button" class="${(precise ? 'precise' : 'free') === v ? 'on' : ''}" data-mr-image="${v}"><b>${esc(b)}</b><span>${esc(s)}</span></button>`).join('');
+  $('mrImageModeNote').hidden = !precise;
 }
 function mrError() {
   if (MR && !MR.available) return 'この Mac では写真の照合が使えません';
@@ -399,6 +411,7 @@ function modelCondSummary(c) {
   const parts = [`登録モデル：${c.model_label || '「探す」のモデル'}`];
   if (c.buy_ratio) parts.push(`仕入れ上限 売れ値の平均の${num(c.buy_ratio)}%`);
   if (c.per_source) parts.push(`取得 ${num(c.per_source)}件`);
+  if (c.image_mode === 'precise') parts.push('画像の判定 精度優先（有料AI）');
   return parts.join(' / ');
 }
 function mrScrollResearch() { $('mrResearch').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
@@ -506,6 +519,7 @@ $('modelView').addEventListener('click', async e => {
   }
   if (ds.mrOnly) { mr.target = 'id:' + ds.mrOnly; mrRenderResearch(); mrScrollResearch(); return; }
   if (ds.mrPer) { cond.per_source = Number(ds.mrPer); saveState(); mrRenderResearch(); return; }
+  if (ds.mrImage) { cond.image_mode = ds.mrImage === 'precise' ? 'precise' : 'free'; saveState(); mrRenderImageMode(); mrRenderFinal(); return; }
 });
 $('modelView').addEventListener('toggle', e => {
   const t = e.target;

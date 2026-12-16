@@ -47,6 +47,7 @@ import model_share       # noqa: E402
 import otakara_import    # noqa: E402
 import ocr_reader        # noqa: E402
 import photo_reader      # noqa: E402
+import image_judge       # noqa: E402
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("RIEKI2_PORT", "8766"))  # 利益発見ツール2（元の利益発見ツールは 8765）
@@ -278,7 +279,11 @@ def build_options() -> dict:
             # 写真で傷・汚れ確認（無料・Mac内AI = Ollama）のチェックの既定はオン（普段使い。Ollama が使える Mac だけ有効。
             # 気になる商品だけ「URLをコピー」して Claude Code で個別に確認する運用）
             "photo_local": True,
+            # 画像の判定（2026-12-16）: 既定は無料（Mac内AI）。精度優先（Claude API・有料）は画面で選んだときだけ
+            "image_mode": "free",
         },
+        # 画像の判定の「精度優先（Claude API）」を出すか（オーナーの Mac で .env に API キーがあるときだけ）
+        "image_precise_available": image_judge.precise_available(),
         "photo_check_available": photo_reader.status()[0],
         "photo_ocr_available": ocr_reader.available(),
         # Mac内AI: Ollama が入っていなければ項目ごと出さない（installed）。入っていてサーバーが止まっていれば起動を試みる
@@ -737,6 +742,8 @@ def _run_job(req: dict):
         settings["photo_ocr_enabled"] = req.get("photo_ocr", True) is not False
         # 写真で傷・汚れ確認（無料・Mac内AI）: 画面のチェック（画面の既定はオン。項目が無い古い画面からはオフ）
         settings["photo_local_check_enabled"] = req.get("photo_local") is True
+        # 画像の判定: "precise"（精度優先・Claude API）が届いたときだけ。使えない Mac では image_judge.resolve が無料にする
+        settings["image_mode"] = "precise" if req.get("image_mode") == "precise" else "free"
         # Yahoo!ショッピング: 既定は中古のみ。画面で「新品も含める」にしたときだけ新品も検索する
         settings["yahoo_shopping_condition"] = "all" if req.get("yahoo_shopping_new") is True else "used"
 

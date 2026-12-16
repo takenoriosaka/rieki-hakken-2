@@ -10,7 +10,7 @@ const PER_SOURCE_PRESETS = [[50, '少なめ'], [100, '普通'], [150, '多め'],
 
 let OPTIONS = null;
 const state = { sources: new Set() };
-const cond = { min_profit: 3000, per_source: 50, photo_ocr: true, photo_local: true };
+const cond = { min_profit: 3000, per_source: 50, photo_ocr: true, photo_local: true, image_mode: 'free' };
 
 let RESULTS = [];
 let LAST = null;               // 直近のステータス（結果つき）
@@ -93,6 +93,7 @@ function saveState() {
     c.sources = [...state.sources];
     c.per_source = String(cond.per_source);
     c.min_profit = String(cond.min_profit);
+    c.image_mode = cond.image_mode === 'precise' ? 'precise' : 'free';   // 画像の判定（2026-12-16）
     c.sources_v2 = 1;
     c.sources_v3 = 1;   // KIND・楽天市場を足した版（2026-12-03）
     localStorage.setItem(STORAGE_KEY, JSON.stringify(c));
@@ -124,6 +125,8 @@ function restoreState() {
   cond.photo_ocr = typeof saved?.photo_ocr === 'boolean' ? saved.photo_ocr : !!d.photo_ocr;
   const localSaved = saved && saved.photo_local_v === PHOTO_LOCAL_DEFAULT_VERSION && typeof saved.photo_local === 'boolean';
   cond.photo_local = localSaved ? saved.photo_local : !!d.photo_local;
+  // 画像の判定（無料 / 精度優先）。精度優先はこの Mac で使えるときだけ（使えなければ無料）
+  cond.image_mode = OPTIONS.image_precise_available && saved?.image_mode === 'precise' ? 'precise' : 'free';
 }
 // リサーチの条件（モデル登録の画面から送る共通部分）
 function collectConditions() {
@@ -139,6 +142,7 @@ function collectConditions() {
     photo_ocr: !!(OPTIONS.photo_ocr_available && cond.photo_ocr),
     photo_local: !!(OPTIONS.photo_local_available && cond.photo_local),
     yahoo_shopping_new: false,
+    image_mode: OPTIONS.image_precise_available && cond.image_mode === 'precise' ? 'precise' : 'free',
   };
 }
 
