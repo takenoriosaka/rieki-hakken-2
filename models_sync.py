@@ -239,7 +239,7 @@ def import_shared(force: bool = False) -> dict | None:
                     f.write(b)
             entry = {k: e[k] for k in ("id", "brand", "name", "query", "price")}
             entry["enabled"] = False
-            for key in ("words", "category"):
+            for key in ("words", "category", "look_point"):
                 if key in e:
                     entry[key] = e[key]
             entry["photos"] = e["photos"]

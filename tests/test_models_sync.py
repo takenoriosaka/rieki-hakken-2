@@ -145,6 +145,29 @@ def test_new_entry_recorded():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_look_point_new_only():
+    """2026-12-17: 見分けるポイント（look_point）は新しく取り込むモデルにだけ入る（取り込み済みのモデルは変えない）"""
+    tmp, _ = _setup()
+    try:
+        with open(ms.SHARED_JSON, encoding="utf-8") as f:
+            src = json.load(f)
+        for se in src["entries"]:
+            se["look_point"] = "リボン柄"
+        with open(ms.SHARED_JSON, "w", encoding="utf-8") as f:
+            json.dump(src, f, ensure_ascii=False)
+        reg = mm.load()
+        reg["shared_imported"] = IDS[:3]                               # 3 はまだ取り込んでいない
+        mm.save(reg)
+        r = ms.import_shared()
+        assert r["added"] == 1, r
+        es = _entries()
+        assert es[IDS[3]]["look_point"] == "リボン柄" and es[IDS[3]]["enabled"] is False
+        for i in range(3):
+            assert "look_point" not in es[IDS[i]]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _words_setup():
     """配布: 0〜4 に新しい検索ワード。仲間: 0 = 控えと同じ（変えていない）、1 = 控えと違う（変えた）、
     2 = 控え無し・空、3 = 控え無し・前に配った検索ワード（昔の形 numbers/exclude）、4 = 控え無し・自分の言葉、5 = 削除済み、6 = 未取り込み"""

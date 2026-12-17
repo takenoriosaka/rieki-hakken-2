@@ -174,6 +174,13 @@
   念のため `look_judge.apply` でも tier が A・B なら「合わない」でも除外しない。AI に見せない B は今までどおり「画像で種類・形の確認」（model_learn.image_check）の対象。
   AI に見せる順番は C（似ている度の高い順）→ look_only。それ以外（キャッシュ・PROMPT_VERSION・look_only は yes 以外出さない・model_look_max）は変えていない。
   テスト `tests/test_look_point.py` の test_a_b_never_excluded。
+- **2026-12-17: 「探す」オンの37件を一覧の上に・仲間へ配布**（ユーザー決定）:
+  モデル登録の一覧は model_registry.json の `entries` の並び順そのまま（`model_match.view` も model_reg.js も並べ替えない。新規は末尾）。
+  → データだけ並べ替えた: オン37件を先頭（元の相対順のまま）・オフ73件を後ろ（同じく相対順のまま）。控え model_registry.json.bak-20261217-111349-reorder37。
+  export_models を実行して push（109件・新しい ID 0件・検索ワードが変わったもの83件・look_point 19件）。配布にオン/オフは入らず、仲間の並び順も変わらない
+  （models_sync は既存の並びに触れず新しい ID を末尾に足すだけ）。仲間の変化は「自分で変えていない配布モデルの検索ワードが新しい言葉に入れ替わる」だけ。
+  修正: models_sync が新しく取り込むモデルに look_point を保存していなかった（`_clean` で読むが entry にコピーしていなかった）→ コピーするように（SYNC_VERSION は据え置き）。
+  取り込み済みの ID には look_point は入らない（設計どおり）ので、今いる仲間には届かず、新しく setup した仲間にだけ入る。テスト `tests/test_models_sync.py` の test_look_point_new_only。
 - **2026-12-08: 一致した言葉の表示を書いたままの形に**: `name_terms` の要素は `Term`（値は照合用の _squash 済みの形＝照合は今までどおり、`.display` は NFKC・長音そのまま・前後のカッコ除去）。`match_name`/`classify` は表示の形（ロングブーツ）を返す（以前は「ロングブツ」が画面に出ていた）。前の版で保存した結果（カードの一致の言葉・ログの「モデル名として見る言葉」）は app の `_fix_matched` / `_fix_logs`（起動時の last_result 読み込み・履歴）で直す。テスト `tests/test_term_display.py`。
 - **検索ワード・型番で探す（2026-11-30。型番・除外ワードの欄は 2026-12-08 に削除＝上）**: 登録に任意の `words`（検索ワード）・`numbers`（型番。年式違いもまとめて）・`exclude`（除外ワード）。
   画面は登録フォームと編集に3つの欄（「、」か改行区切り）。どれかがあるモデルは1モデル1組で `_scan_words`: 検索ワード＋型番（末尾 -D を除いた形）で
