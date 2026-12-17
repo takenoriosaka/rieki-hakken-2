@@ -456,3 +456,20 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
 - テスト `tests/test_models_sync.py`: test_look_point_new_and_existing（旧 test_look_point_new_only を置き換え）・
   test_look_point_edited_kept_deleted_not_revived・test_look_point_later_update。
 - export_models はしていない（配布は 109件のまま。37件に減らすかは未定）。
+
+## 2026-12-17: 配布を36件にして、仲間の Mac も本人と同じにする（ユーザー決定）
+- export_models を実行: shared_models = 本人の登録37件のうち写真のある36件（TARO・ハイブリッド 42fa4a7d6f は写真が無く前から配っていない）。写真 76枚（外したモデルの写真は配布から消えた）。
+- export_models: 前に配ったが今は配っていない ID を `removed` に入れる（git の履歴の models.json 全部から作る＝後の export でも消えない。
+  ID ごとに配ったことのある形: past〔brand・name・query・price・写真のファイル名〕・words〔words_old と同じ〕・look_point・category）。今回 76件
+  （12-17 に消した73件＋前に消したアルマーニ チェスターコート・ブルックスブラザーズ 金ボタン・グッチ カシミヤジャケットの3件）。配るモデルが0件なら書き出さない。
+- models_sync（SYNC_VERSION 6）: `removed` の ID で、`shared_imported` にあり origin が shared_models のモデルを、仲間が変えていなければ消す
+  （`_edited`: brand/name/query/price/写真のファイル名がどれかの配った形・検索ワードが空か配った形か shared_words の控え・look_point が空か配った値か控え・
+  category が空か配った ID・shape なし。オン/オフは見ない）。変えたものは残して件数だけ（kept_edited）。仲間が足したモデルには触らない。
+  1 ID につき1回（`shared_removed`）。消す前に model_registry.json.bak-<日時>-sync-remove と model_photos.bak-<日時>-sync-remove/（消す写真）。作れなければ消さない。
+  消し方は delete_entry と同じ（一覧から外す＋写真を消す）だが model_share には送らない。取り込めるモデルが0件の配布・読めない配布では何も消さない。
+- 並び順: 配布にあるモデルを配布の順に上、それ以外（仲間が足した・残した）は後ろに元の順。オン/オフは変えない。
+- 起動時の表示「配布から外れた登録モデルを N 件消しました（自分で変えたので残したもの M 件・自分で足したモデル K 件はそのままです。…）」。
+- 仲間に効くのは次の起動（start.command の git pull → app.py 起動時の models_sync.run_auto）。本人の Mac は .rieki_friend_mode が無いので動かない。
+- 109件を取り込んだ仲間を模擬: 73件中 72件を消し・1件（相場を変えた）を残し・自分で足した1件はそのまま・配布の36件が上。
+- テスト `tests/test_models_sync_remove.py`（変えていない→消える・変えた→残す・自分のモデル・控え・0件の配布・壊れた配布・1回だけ・並び順）。
+- これで上の「仲間の Mac の73件は消えない」は変わった（変えていなければ消える）。

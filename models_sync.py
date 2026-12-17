@@ -14,6 +14,14 @@
 ・例外（2026-12-17）: 見分けるポイント（look_point）も検索ワードと同じ考え方。配った値を `shared_look`（ID → 文字）に控え、
   仲間の今の値が控えと同じ（控えが無いときは空）なら「変えていない」→ 配布の値を入れる。配布が空のときは何もしない（消さない）。
   仲間が書いた・変えた値はそのまま。削除したモデルは復活させない。
+・配布から外したモデル（2026-12-17。配布の `removed`＝export_models が git の履歴から作る）: 配布から取り込んだモデル
+  （`shared_imported` にあり origin が shared_models）で、仲間が変えていない（ブランド・モデル名・検索する言葉・相場・写真・検索ワード・
+  見分けるポイント・カテゴリーがどれかの配った形のまま／空、shape を設定していない）ものだけ消す。オン/オフは「変えた」に数えない。
+  仲間が変えたものは残す（件数だけ表示）。仲間が自分で足したモデルには触らない。1つの ID につき1回だけ判断（`shared_removed` に記録）。
+  消す前に model_registry.json.bak-<日時>-sync-remove と model_photos.bak-<日時>-sync-remove/（消す写真）を作る。作れなければ消さない。
+  消し方は画面の削除（model_match.delete_entry）と同じ（一覧から外して写真を消す）。ただし「みんなで共有」（model_share）には送らない。
+  配布が読めない・取り込めるモデルが0件のときは何も消さない。
+・並び順（2026-12-17）: 配布にあるモデルを配布の順に一覧の上へ、それ以外（仲間が足したモデル・残したモデル）はその後ろに元の順のまま。オン/オフは変えない。
 ・足したモデルは「探さない」（enabled = false）から始まる。写真は model_photos/ にコピーする。
 ・写真の特徴量: 版（fp_version）が違う、またはこの Mac の Vision と長さが違うときは、この Mac で計算し直す。
   計算できなければ配られた特徴量をそのまま使う。
@@ -43,8 +51,8 @@ SHARED_PHOTOS = os.path.join(SHARED_DIR, "photos")
 STAMP_PATH = os.path.join(BASE_DIR, ".shared_models.sha256")
 FRIEND_MARK = os.path.join(BASE_DIR, ".rieki_friend_mode")
 # 取り込み方の版。上げると models.json が同じでも次の起動で1回確認し直す（2 = 取り込み済みのモデルにもカテゴリーを補う）
-SYNC_VERSION = "5"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08） / 4: 取り込み済みのモデルの検索ワードも更新（2026-12-09）
-# 5: 取り込み済みのモデルにも見分けるポイントを入れる（2026-12-17）
+SYNC_VERSION = "6"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08） / 4: 取り込み済みのモデルの検索ワードも更新（2026-12-09）
+# 5: 取り込み済みのモデルにも見分けるポイントを入れる（2026-12-17） / 6: 配布から外したモデルを消す・配布の順に並べる（2026-12-17）
 _ID_RE = re.compile(r"[0-9a-f]{10}")
 _FILE_RE = re.compile(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg")
 
@@ -127,6 +135,57 @@ def _has_category(v) -> bool:
         return bool(categories.clean(v))
     except Exception:
         return True   # 確かめられないときは「ある」とみなして触らない
+
+
+def _edited(local: dict, r: dict, snap_words, snap_look) -> bool:
+    """配布から外したモデルを仲間が変えたか（どれかの配った形のまま・空なら「変えていない」）。オン/オフは見ない"""
+    past = [v for v in r.get("past") or [] if isinstance(v, dict)]
+    if not past:
+        return True                                   # 比べられない → 変えたとみなして残す
+    for key, lim in (("brand", 80), ("name", 80), ("query", 80)):
+        if _str(local.get(key), lim) not in {_str(v.get(key), lim) for v in past}:
+            return True
+    try:
+        price = int(local.get("price") or 0)
+    except (TypeError, ValueError):
+        return True
+    if price not in {v.get("price") for v in past}:
+        return True
+    files = sorted(os.path.basename(str((p or {}).get("file") or "")) for p in local.get("photos") or [])
+    if files not in [sorted(v.get("files") or []) for v in past]:
+        return True
+    cur = _wkey(local.get("words"))
+    words_ok = [_wkey(ws) for ws in r.get("words") or [] if isinstance(ws, list)]
+    if isinstance(snap_words, list):
+        words_ok.append(_wkey(snap_words))
+    if cur and cur not in words_ok:
+        return True
+    lp = str(local.get("look_point") or "").strip()
+    if lp and lp not in [str(x) for x in r.get("look_point") or []] + [str(snap_look or "")]:
+        return True
+    cid = str((local.get("category") or {}).get("id") or "") if isinstance(local.get("category"), dict) else ""
+    if cid and cid not in [str(x) for x in r.get("category") or []]:
+        return True
+    return bool(local.get("shape"))
+
+
+def _backup(model_match, gone: list[dict]) -> bool:
+    """消す前の控え（registry 全体と消す写真）。作れなければ False"""
+    import shutil
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    try:
+        shutil.copy2(model_match.REG_PATH, f"{model_match.REG_PATH}.bak-{ts}-sync-remove")
+        pdir = f"{model_match.PHOTO_DIR.rstrip(os.sep)}.bak-{ts}-sync-remove"
+        os.makedirs(pdir, exist_ok=True)
+        for e in gone:
+            for p in e.get("photos") or []:
+                src = os.path.join(model_match.PHOTO_DIR, os.path.basename(str(p.get("file") or "")))
+                if os.path.isfile(src):
+                    shutil.copy2(src, pdir)
+        return True
+    except Exception as ex:
+        print(f"[注意] 控えを作れなかったので、配布から外したモデルは消しませんでした（{type(ex).__name__}: {ex}）。")
+        return False
 
 
 def _fp_len(fp: str) -> int:
@@ -265,6 +324,42 @@ def import_shared(force: bool = False) -> dict | None:
             entry["created_at"] = entry["updated_at"] = now
             entry["origin"] = "shared_models"
             data["entries"].append(entry)
+        # 配布から外したモデルを消す（2026-12-17。仲間が変えたもの・仲間が足したものは残す。1つの ID につき1回）
+        order = [e["id"] for e in (_clean(x) for x in src.get("entries") or []) if e is not None]
+        dist_ids = {str((x or {}).get("id") or "") for x in src.get("entries") or [] if isinstance(x, dict)}
+        done = list(data.get("shared_removed") or [])
+        done_set = set(done)
+        gone, kept_edited = [], 0
+        if order:                                       # 取り込めるモデルが0件の配布では何も消さない
+            cur = {e.get("id"): e for e in data["entries"] if isinstance(e, dict)}
+            for r in src.get("removed") or []:
+                mid = str((r or {}).get("id") or "") if isinstance(r, dict) else ""
+                if not _ID_RE.fullmatch(mid) or mid in dist_ids or mid in done_set:
+                    continue
+                done_set.add(mid)
+                done.append(mid)
+                local = cur.get(mid)
+                if local is None or mid not in seen or local.get("origin") != "shared_models":
+                    continue                            # もう無い・仲間が自分で足した（配布から取り込んでいない）
+                if _edited(local, r, snap.get(mid), look.get(mid)):
+                    kept_edited += 1
+                else:
+                    gone.append(local)
+            if gone and not _backup(model_match, gone):
+                gone = []
+                done = list(data.get("shared_removed") or [])    # 次の起動でもう一度判断する
+        gone_ids = {e["id"] for e in gone}
+        if gone_ids:
+            data["entries"] = [x for x in data["entries"] if not (isinstance(x, dict) and x.get("id") in gone_ids)]
+        if done:
+            data["shared_removed"] = done
+        # 並び順: 配布にあるモデルを配布の順に上へ・それ以外は後ろに元の順のまま（2026-12-17）
+        if order:
+            rank = {mid: i for i, mid in enumerate(order)}
+            top = sorted((x for x in data["entries"] if isinstance(x, dict) and x.get("id") in rank),
+                         key=lambda x: rank[x["id"]])
+            data["entries"] = top + [x for x in data["entries"] if not (isinstance(x, dict) and x.get("id") in rank)]
+        own = sum(1 for x in data["entries"] if isinstance(x, dict) and x.get("id") not in seen)
         data["shared_imported"] = imported
         if filled:
             data["shared_category_filled"] = filled
@@ -273,10 +368,13 @@ def import_shared(force: bool = False) -> dict | None:
         if look:
             data["shared_look"] = look
         model_match.save(data)
+        for e in gone:
+            model_match._remove_files(e)                # 画面の削除（delete_entry）と同じく写真も消す
     with open(STAMP_PATH, "w", encoding="utf-8") as f:
         f.write(h + "\n")
     return {"added": len(new), "refit": refit, "total": len(data["entries"]), "category_filled": cat_filled,
-            "words_updated": words_updated, "look_updated": look_updated}
+            "words_updated": words_updated, "look_updated": look_updated,
+            "removed": len(gone), "kept_edited": kept_edited, "own": own}
 
 
 def run_auto(force: bool = False) -> None:
@@ -296,10 +394,14 @@ def run_auto(force: bool = False) -> None:
         print(f"登録モデル {r['words_updated']} 件の検索ワードを最新の配布に合わせました（自分で検索ワードを変えたモデルはそのままです）。")
     if r.get("look_updated"):
         print(f"登録モデル {r['look_updated']} 件に見分けるポイントを入れました（自分で書いたモデルはそのままです）。")
+    if r.get("removed") or r.get("kept_edited"):
+        print(f"配布から外れた登録モデルを {r.get('removed', 0)} 件消しました"
+              f"（自分で変えたので残したもの {r.get('kept_edited', 0)} 件・自分で足したモデル {r.get('own', 0)} 件はそのままです。"
+              f"消す前の控え: model_registry.json.bak-…-sync-remove）。")
     if r["added"]:
         print(f"登録モデルを {r['added']} 件追加しました（モデル登録 全{r['total']}件）。")
         print("  追加した分は「探さない」になっています。画面の「モデル登録」で探したいモデルをオンにしてください。")
-    elif not r.get("category_filled") and not r.get("words_updated") and not r.get("look_updated"):
+    elif not any(r.get(k) for k in ("category_filled", "words_updated", "look_updated", "removed", "kept_edited")):
         print("登録モデルを確認しました（新しいモデルはありませんでした）。")
 
 

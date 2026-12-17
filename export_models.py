@@ -9,7 +9,9 @@
   オン/オフ・登録日時・「違う」の記録（model_feedback.json）・共有の設定（model_share.json）などは入れない。
 ・前に配った検索ワード（git の履歴の shared_models/models.json と今の shared_models/models.json）を `words_old` に入れる
   （2026-12-09。仲間の Mac の models_sync が「仲間が検索ワードを変えていないか」を見分けるのに使う）。
-・登録から消したモデルは shared_models からも消える（既に取り込んだ仲間の Mac からは消さない）。
+・登録から消したモデルは shared_models からも消える。前に配ったが今は配っていないモデルは `removed` に入れる（2026-12-17。
+  ID と、git の履歴で配ったことのある形＝ブランド・モデル名・検索する言葉・相場・写真のファイル名・検索ワード・見分けるポイント・カテゴリー）。
+  仲間の Mac の models_sync は、仲間が変えていない（どれかの配った形のまま）ものだけ消す。
 """
 
 from __future__ import annotations
@@ -52,8 +54,8 @@ def _key(words) -> tuple:
     return tuple(str(x).strip().lower() for x in words if str(x).strip())
 
 
-def _old_words() -> dict[str, list[list[str]]]:
-    """前に配った検索ワード（ID → 言葉のリストのリスト。古い配布の型番は検索ワードの後ろに足した形＝仲間の Mac で移行した形）"""
+def _past() -> list[dict]:
+    """前に配った shared_models/models.json（git の履歴の古い順＋今のファイル）を読んだもの"""
     blobs = []
     try:
         import subprocess
@@ -69,12 +71,21 @@ def _old_words() -> dict[str, list[list[str]]]:
     if os.path.isfile(OUT_JSON):
         with open(OUT_JSON, "rb") as f:
             blobs.append(f.read())
-    hist: dict[str, list[list[str]]] = {}
+    out = []
     for b in blobs:
         try:
             src = json.loads(b.decode("utf-8"))
         except Exception:
             continue
+        if isinstance(src, dict):
+            out.append(src)
+    return out
+
+
+def _old_words(past: list[dict]) -> dict[str, list[list[str]]]:
+    """前に配った検索ワード（ID → 言葉のリストのリスト。古い配布の型番は検索ワードの後ろに足した形＝仲間の Mac で移行した形）"""
+    hist: dict[str, list[list[str]]] = {}
+    for src in past:
         for se in src.get("entries") or []:
             if not isinstance(se, dict):
                 continue
@@ -88,8 +99,38 @@ def _old_words() -> dict[str, list[list[str]]]:
     return hist
 
 
+def _removed(past: list[dict], hist: dict, keep: set) -> list[dict]:
+    """前に配ったが今は配っていないモデル（2026-12-17）。ID ごとに配ったことのある形をまとめる"""
+    out: dict[str, dict] = {}
+    for src in past:
+        for se in src.get("entries") or []:
+            mid = str((se or {}).get("id") or "") if isinstance(se, dict) else ""
+            if not _ID_RE.fullmatch(mid) or mid in keep:
+                continue
+            r = out.setdefault(mid, {"id": mid, "past": [], "look_point": [], "category": []})
+            r["brand"], r["name"] = str(se.get("brand") or ""), str(se.get("name") or "")
+            try:
+                price = int(se.get("price") or 0)
+            except (TypeError, ValueError):
+                price = 0
+            v = {"brand": r["brand"], "name": r["name"], "query": str(se.get("query") or ""), "price": price,
+                 "files": sorted(os.path.basename(str((p or {}).get("file") or "")) for p in se.get("photos") or [])}
+            if v not in r["past"]:
+                r["past"].append(v)
+            lp = str(se.get("look_point") or "")
+            if lp and lp not in r["look_point"]:
+                r["look_point"].append(lp)
+            cid = str((se.get("category") or {}).get("id") or "") if isinstance(se.get("category"), dict) else ""
+            if cid and cid not in r["category"]:
+                r["category"].append(cid)
+    for mid, r in out.items():
+        r["words"] = hist.get(mid, [])
+    return [out[k] for k in sorted(out)]
+
+
 def main() -> int:
-    hist = _old_words()
+    past = _past()
+    hist = _old_words(past)
     data = model_match.load()
     entries, files = [], set()
     os.makedirs(OUT_PHOTOS, exist_ok=True)
@@ -140,15 +181,24 @@ def main() -> int:
         item["photos"] = photos
         entries.append(item)
 
+    if not entries:      # 空の配布を書き出すと仲間の Mac で「全部外した」と読まれるので書かない（2026-12-17）
+        print("配るモデルが1件もないので書き出しませんでした。")
+        return 1
+
     # 登録から消えた写真は配布からも消す
     for name in os.listdir(OUT_PHOTOS):
         if name not in files:
             os.remove(os.path.join(OUT_PHOTOS, name))
 
+    removed = _removed(past, hist, {item["id"] for item in entries})
+
     # 差分が読みやすいようにモデル1件=1行
     lines = ['{"format": "rieki-hakken-2 models", "v": 1, "entries": [']
     for i, item in enumerate(entries):
         lines.append(" " + json.dumps(item, ensure_ascii=False) + ("," if i < len(entries) - 1 else ""))
+    lines.append("], \"removed\": [")
+    for i, item in enumerate(removed):
+        lines.append(" " + json.dumps(item, ensure_ascii=False) + ("," if i < len(removed) - 1 else ""))
     lines.append("]}")
     tmp = OUT_JSON + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -156,7 +206,8 @@ def main() -> int:
     os.replace(tmp, OUT_JSON)
 
     size = sum(os.path.getsize(os.path.join(OUT_PHOTOS, n)) for n in files) + os.path.getsize(OUT_JSON)
-    print(f"shared_models に {len(entries)} モデル・写真 {len(files)} 枚を書き出しました（合計 {size / 1024 / 1024:.1f}MB）。")
+    print(f"shared_models に {len(entries)} モデル・写真 {len(files)} 枚を書き出しました（合計 {size / 1024 / 1024:.1f}MB）。"
+          f"配布から外したモデル {len(removed)} 件（removed）。")
     print("次: git add shared_models → git commit → git push（仲間の Mac では次の起動時に新しいモデルだけ追加されます）")
     return 0
 
