@@ -2,7 +2,8 @@
 見分けるポイント（look_point）の確認（ネットにも Ollama にも Claude API にもつながない）。2026-12-16 追加。
   a) 登録・編集: 1行に整える・空なら項目ごと消す・画面に返す・みんなで共有（model_share）には送らない／受け取りで消さない
   b) プロンプト: 見分けるポイントを差し込む・袖の長さ・色・撮り方は問わない（長袖の取りこぼし対策）
-  c) 当てはめ: 上限内の A 以外だけ AI に見せる（B → C → 今まで捨てていた候補の順）。yes は残す・no は除外（by look）・unsure は今までどおり
+  c) 当てはめ: 上限内の C だけ AI に見せる（C → 今まで捨てていた候補の順）。yes は残す・no は除外（by look）・unsure は今までどおり
+     A（型番一致）・B（モデル名一致）は AI に見せず、AI が「合わない」と言っても除外しない（2026-12-17）
   d) キャッシュ（2回目は AI を呼ばない・見分けるポイントが変われば聞き直す）・件数の上限
   e) 精度優先は Claude、失敗したら Mac内AI。無料は Claude を呼ばない
   f) 見分けるポイントで判定した候補には「画像で種類・形の確認」を重ねない
@@ -165,14 +166,15 @@ def test_prompt_has_point_and_sleeve_rule():
 
 
 def test_apply_free():
-    deals = [_deal("a", "A"), _deal("b1", "B"), _deal("b2", "B"), _deal("c1", "C", sim=0.8), _deal("c2", "C", sim=0.76),
+    deals = [_deal("a", "A"), _deal("bb", "B"), _deal("c1", "C", sim=0.8), _deal("c2", "C", sim=0.76),
+             _deal("b1", "C", sim=0.9), _deal("b2", "C", sim=0.85),
              _deal("lo1", "C", sim=0.3, look_only=True), _deal("lo2", "C", sim=0.2, look_only=True),
              _deal("over", "C", over=True)]
     ans = {"https://img/b1.jpg": YES, "https://img/b2.jpg": NO, "https://img/c1.jpg": UNSURE, "https://img/c2.jpg": None,
-           "https://img/lo1.jpg": YES, "https://img/lo2.jpg": NO}
+           "https://img/lo1.jpg": YES, "https://img/lo2.jpg": NO, "https://img/a.jpg": NO, "https://img/bb.jpg": NO}
     with Env(ans) as env:
         n = lj.apply(E, deals, {})
-        # A・上限超えは見ない。順番は B → C（似ている度の高い順）→ 今まで捨てていた候補
+        # A・B・上限超えは見ない。順番は C（似ている度の高い順）→ 今まで捨てていた候補
         assert env.calls["local"] == ["https://img/b1.jpg", "https://img/b2.jpg", "https://img/c1.jpg", "https://img/c2.jpg",
                                       "https://img/lo1.jpg", "https://img/lo2.jpg"], env.calls
         assert n == 5 and POINT in env.systems[0]
@@ -182,14 +184,15 @@ def test_apply_free():
         assert ex["by"] == "look" and ex["reason"] == "見分けるポイントに合わないため（AI: 無地のTシャツ）", ex
         assert _reg(by["c1"])["look"]["verdict"] == "unsure" and not _reg(by["c1"]).get("excluded")
         assert "look" not in _reg(by["c2"])                                  # 失敗 → 今までのルール
-        assert "look" not in _reg(by["a"]) and "look" not in _reg(by["over"])
+        assert "look" not in _reg(by["a"]) and "look" not in _reg(by["over"]) and "look" not in _reg(by["bb"])
+        assert not _reg(by["a"]).get("excluded") and not _reg(by["bb"]).get("excluded")
         assert lj.stats["yes"] == 2 and lj.stats["no"] == 2 and lj.stats["unsure"] == 1 and lj.stats["failed"] == 1
         # 2回目は保存済み（AI を呼ばない）
-        deals2 = [_deal("b1", "B"), _deal("b2", "B")]
+        deals2 = [_deal("b1", "C"), _deal("b2", "C")]
         lj.apply(E, deals2, {})
         assert len(env.calls["local"]) == 6 and _reg(deals2[1])["excluded"]["by"] == "look"
         # 見分けるポイントが変われば聞き直す
-        lj.apply(dict(E, look_point="赤いバケットハット"), [_deal("b1", "B")], {})
+        lj.apply(dict(E, look_point="赤いバケットハット"), [_deal("b1", "C")], {})
         assert len(env.calls["local"]) == 7
 
 
@@ -197,7 +200,7 @@ def test_max_and_switch():
     with Env({}) as env:
         deals = [_deal(f"c{i}", "C", sim=0.9 - i / 100) for i in range(5)] + [_deal("b", "B")]
         lj.apply(E, deals, {"model_look_max": 2})
-        assert env.calls["local"] == ["https://img/b.jpg", "https://img/c0.jpg"] and lj.stats["skipped_over_max"] == 4
+        assert env.calls["local"] == ["https://img/c0.jpg", "https://img/c1.jpg"] and lj.stats["skipped_over_max"] == 3
         lj.apply(E, deals, {"model_look_check": False})                    # 止める設定
         assert len(env.calls["local"]) == 2
         lj.apply(dict(E, look_point=""), deals, {})                         # 見分けるポイントが空 → 何もしない
@@ -205,11 +208,36 @@ def test_max_and_switch():
     assert lj.DEFAULT_MAX == 150 and lj.max_of({}) == 150
 
 
+def test_a_b_never_excluded():
+    """A（型番一致）・B（モデル名一致）は AI に見せない。AI が「合わない」と言う写真でも除外せず、その段のまま（2026-12-17）"""
+    with Env({"https://img/a.jpg": NO, "https://img/b.jpg": NO, "https://img/c.jpg": NO}) as env:
+        deals = [_deal("a", "A"), _deal("b", "B"), _deal("c", "C")]
+        n = lj.apply(E, deals, {})
+        assert env.calls["local"] == ["https://img/c.jpg"] and n == 1
+        a, b, c = (_reg(d) for d in deals)
+        assert a["tier"] == "A" and not a.get("excluded") and "look" not in a
+        assert b["tier"] == "B" and not b.get("excluded") and "look" not in b
+        assert c["excluded"]["by"] == "look"
+        # A・B だけなら AI を呼ばない
+        assert lj.apply(E, [_deal("a", "A"), _deal("b", "B")], {}) == 0 and len(env.calls["local"]) == 1
+    # 念のため: A・B が判定の対象に入ってしまっても「合わない」で除外しない
+    saved = lj.targets_of
+    try:
+        lj.targets_of = lambda deals, rights=None: list(deals)
+        with Env({"https://img/a.jpg": NO, "https://img/b.jpg": NO}):
+            deals = [_deal("a", "A"), _deal("b", "B")]
+            lj.apply(E, deals, {})
+            assert all(not _reg(d).get("excluded") for d in deals)
+            assert _reg(deals[0])["tier"] == "A" and _reg(deals[1])["tier"] == "B"
+    finally:
+        lj.targets_of = saved
+
+
 def test_precise_and_fallback():
     def claude(img):
         return YES if img.endswith("b1.jpg") else None      # b2 は API の失敗
     with Env({"https://img/b2.jpg": NO}, claude=claude, precise_ok=True) as env:
-        deals = [_deal("b1", "B"), _deal("b2", "B")]
+        deals = [_deal("b1", "C", sim=0.9), _deal("b2", "C", sim=0.8)]
         lj.apply(E, deals, {"image_mode": "precise"})
         assert env.calls["claude"] == ["https://img/b1.jpg", "https://img/b2.jpg"]
         assert env.calls["local"] == ["https://img/b2.jpg"]                 # 失敗した件だけ Mac内AI
@@ -217,7 +245,7 @@ def test_precise_and_fallback():
         assert image_judge.stats["fallback"] == 1
     # 無料: Claude は呼ばない
     with Env({"https://img/b1.jpg": YES}, claude=lambda i: NO, precise_ok=True) as env:
-        lj.apply(E, [_deal("b1", "B")], {"image_mode": "free"})
+        lj.apply(E, [_deal("b1", "C")], {"image_mode": "free"})
         assert env.calls["claude"] == [] and env.calls["local"] == ["https://img/b1.jpg"]
 
 
@@ -231,7 +259,7 @@ def test_model_learn_skips_shape_check_for_judged():
         with open(mm.REG_PATH, "w", encoding="utf-8") as f:
             json.dump({"version": 1, "entries": [E]}, f, ensure_ascii=False)
         with Env({"https://img/b1.jpg": YES, "https://img/c1.jpg": UNSURE}) as env:
-            deals = [_deal("b1", "B"), _deal("c1", "C", sim=0.8), _deal("c2", "C", sim=0.79),
+            deals = [_deal("b1", "C", sim=0.81), _deal("c1", "C", sim=0.8), _deal("c2", "C", sim=0.79),
                      _deal("lo", "C", sim=0.1, look_only=True)]
             ml.apply(dict(E), deals, {}, {})
             # c2 は AI の答えが無い → 今までどおり画像で種類・形を確認する。判定したもの・look_only は確認しない

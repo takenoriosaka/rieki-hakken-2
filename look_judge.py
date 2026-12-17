@@ -2,9 +2,10 @@
 見分けるポイント（2026-12-16 追加）
 
 ・モデルの `look_point`（写真で見える特徴を1行。例「ボルデュック（リボンの帯が交差する）柄。色違い可」）があるとき、
-  検索ワードのモデルのリサーチ（model_match._scan_words）で、上限内（over_cap でない）かつ A（型番一致）でない候補を
+  検索ワードのモデルのリサーチ（model_match._scan_words）で、上限内（over_cap でない）の C（写真だけ似ている）候補を
   AI に見せて「見分けるポイントに合うか」を yes / no / unsure ＋短い理由（日本語）で答えさせる。
   写真の似ている度が weak 未満で今まで捨てていた候補も対象（`look_only` の印。model_match 側で作る）。
+  2026-12-17: A（型番一致）・B（モデル名一致）は AI に見せない・見分けるポイントでは決して除外しない（時間の節約も兼ねる）。
 ・AI は image_judge.resolve(settings) の分岐: 無料 = Mac内AI（Ollama qwen3-vl）/ 精度優先 = Claude API。
   精度優先で失敗した件は無料版で判定し直す。
 ・見せるのは 登録写真の1枚目（Image 1）と 候補の1枚目の写真（Image 2）。
@@ -222,20 +223,20 @@ def judge(e: dict, cands: list, mode: str = "free", should_stop=None, on_step=No
 
 
 def targets_of(deals: list, rights: set | None = None) -> list:
-    """AI に見せる候補: 上限内・A 以外・まだ除外していない・前に「正しい」にしていない・写真がある。
-    並び順: B → C（似ている度の高い順）→ 似ている度が低くて今まで捨てていた候補（look_only）"""
+    """AI に見せる候補: 上限内・C だけ（A 型番一致・B モデル名一致は見せない。2026-12-17）・まだ除外していない・
+    前に「正しい」にしていない・写真がある。並び順: C（似ている度の高い順）→ 似ている度が低くて今まで捨てていた候補（look_only）"""
     rights = rights or set()
     out = []
     for d in deals:
         r = d.free_info["registered"]
-        if (not d.item.image_url or r.get("excluded") or r.get("tier") == "A" or r.get("over_cap")
+        if (not d.item.image_url or r.get("excluded") or r.get("tier") in ("A", "B") or r.get("over_cap")
                 or d.item.url in rights):
             continue
         out.append(d)
 
     def key(d):
         r = d.free_info["registered"]
-        group = 0 if r.get("tier") == "B" else (2 if r.get("look_only") else 1)
+        group = 1 if r.get("look_only") else 0
         return (group, -(r.get("similarity") or 0))
     out.sort(key=key)
     return out
@@ -267,7 +268,7 @@ def apply(e: dict, deals: list, settings: dict, rights: set | None = None, step=
             continue
         r = d.free_info["registered"]
         r["look"] = {"verdict": v["verdict"], "reason": v["reason"]}
-        if v["verdict"] == "no":
+        if v["verdict"] == "no" and r.get("tier") not in ("A", "B"):   # A・B は決して除外しない（念のため）
             why = "見分けるポイントに合わないため" + (f"（AI: {v['reason']}）" if v["reason"] else "")
             r["excluded"] = {"reason": why, "by": "look", "text": v["reason"]}
             if not r.get("look_only"):

@@ -949,7 +949,7 @@ def apply(e: dict, deals: list, descs: dict, settings: dict, step=None, should_s
             r["excluded"] = {"reason": reason, "by": "text", "text": tok}
             stats["text_excluded"] += 1
             print(f"    [除外・文章] {reason}: {d.item.title[:60]}")
-    # 見分けるポイント（2026-12-16）: 上限内の A 以外を AI で「合う / 合わない / わからない」。判定したものは下の画像の確認を省く
+    # 見分けるポイント（2026-12-16）: 上限内の C だけ（A・B は見せない・除外しない。2026-12-17）を AI で「合う / 合わない / わからない」。判定したものは下の画像の確認を省く
     if e.get("look_point"):
         import look_judge
         try:
