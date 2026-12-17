@@ -12,6 +12,10 @@
   i) 仲間が削除したモデルは復活しない・オン/オフ・写真・名前・相場・updated_at は変わらない
   j) 新しい ID は今までどおり「探さない」で足され、控え（shared_words）が記録される
   k) 昔の形（numbers / exclude）のデータも読める
+  2026-12-17 追加（見分けるポイント look_point）:
+  l) 新しく取り込むモデルにも、取り込み済みで空のモデルにも入る（updated_at は変えない）
+  m) 仲間が書いた値は上書きしない・削除したモデルは復活しない・配布が空なら消さない
+  n) 後で配布の値が変わったら、仲間が変えていないモデルだけ新しい値になる
 
   ./venv/bin/python tests/test_models_sync.py      # 成功なら "OK" と出る
 """
@@ -145,25 +149,77 @@ def test_new_entry_recorded():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_look_point_new_only():
-    """2026-12-17: 見分けるポイント（look_point）は新しく取り込むモデルにだけ入る（取り込み済みのモデルは変えない）"""
+def _look_src(points):
+    with open(ms.SHARED_JSON, encoding="utf-8") as f:
+        src = json.load(f)
+    for se, lp in zip(src["entries"], points):
+        if lp is None:
+            se.pop("look_point", None)
+        else:
+            se["look_point"] = lp
+    with open(ms.SHARED_JSON, "w", encoding="utf-8") as f:
+        json.dump(src, f, ensure_ascii=False)
+
+
+def test_look_point_new_and_existing():
+    """2026-12-17: 見分けるポイント（look_point）は新しく取り込むモデルにも、取り込み済みで空のモデルにも入る"""
     tmp, _ = _setup()
     try:
-        with open(ms.SHARED_JSON, encoding="utf-8") as f:
-            src = json.load(f)
-        for se in src["entries"]:
-            se["look_point"] = "リボン柄"
-        with open(ms.SHARED_JSON, "w", encoding="utf-8") as f:
-            json.dump(src, f, ensure_ascii=False)
+        _look_src(["リボン柄"] * 4)
         reg = mm.load()
         reg["shared_imported"] = IDS[:3]                               # 3 はまだ取り込んでいない
         mm.save(reg)
         r = ms.import_shared()
-        assert r["added"] == 1, r
+        assert r["added"] == 1 and r["look_updated"] == 3, r
         es = _entries()
         assert es[IDS[3]]["look_point"] == "リボン柄" and es[IDS[3]]["enabled"] is False
         for i in range(3):
-            assert "look_point" not in es[IDS[i]]
+            assert es[IDS[i]]["look_point"] == "リボン柄"
+            assert es[IDS[i]]["updated_at"] == "2026-12-02T10:00:00"
+        assert mm.load()["shared_look"] == {mid: "リボン柄" for mid in IDS}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_look_point_edited_kept_deleted_not_revived():
+    """仲間が書いた見分けるポイントは上書きしない・削除したモデル（3）は復活しない・配布が空なら何もしない"""
+    tmp, _ = _setup()
+    try:
+        reg = mm.load()
+        reg["entries"][1]["look_point"] = "自分で書いたポイント"
+        reg["entries"][2]["look_point"] = "仲間のポイント2"
+        mm.save(reg)
+        _look_src(["リボン柄", "リボン柄", None, "リボン柄"])     # 2 は配布に無い → 仲間の値は消さない
+        r = ms.import_shared()
+        assert r["added"] == 0 and r["look_updated"] == 1, r
+        es = _entries()
+        assert es[IDS[0]]["look_point"] == "リボン柄"
+        assert es[IDS[1]]["look_point"] == "自分で書いたポイント"
+        assert es[IDS[2]]["look_point"] == "仲間のポイント2"
+        assert IDS[3] not in es and len(es) == 3
+        assert IDS[1] not in mm.load().get("shared_look", {})       # 控えも更新しない
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_look_point_later_update():
+    """後で配布の見分けるポイントが変わったら、仲間が変えていないモデルだけ新しい値になる"""
+    tmp, _ = _setup()
+    try:
+        _look_src(["旧ポイント"] * 4)
+        ms.import_shared()
+        reg = mm.load()
+        reg["entries"][1]["look_point"] = "仲間が直した"              # 1 は仲間が編集
+        mm.save(reg)
+        _look_src(["新ポイント"] * 4)
+        r = ms.import_shared()
+        assert r["look_updated"] == 2, r                              # 0 と 2
+        es = _entries()
+        assert es[IDS[0]]["look_point"] == "新ポイント" and es[IDS[2]]["look_point"] == "新ポイント"
+        assert es[IDS[1]]["look_point"] == "仲間が直した"
+        assert IDS[3] not in es
+        r = ms.import_shared(force=True)                              # 同じ配布でもう一度 → 何も変わらない
+        assert r["look_updated"] == 0, r
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

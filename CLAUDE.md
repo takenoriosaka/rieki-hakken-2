@@ -446,3 +446,13 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
 - 取り込み直しの心配なし: models_sync.run_auto は .rieki_friend_mode がある Mac だけ動く（本人の Mac には無い）。
 - export_models / shared_models の commit / push はまだしていない（配布は 109件のまま）。後で export_models をすると配布は37件になり、
   消した73件の写真も shared_models/photos から消える。仲間の Mac の73件は消えない（models_sync は新しい ID を足すだけで削除しない）。新しく setup する仲間には37件だけ届く。
+
+## 2026-12-17: 取り込み済みの仲間のモデルにも見分けるポイント（look_point）を届ける（ユーザー決定）
+- models_sync: 検索ワードと同じ考え方。配った値を registry の `shared_look`（ID → 文字）に控え、仲間の今の look_point が控えと同じ
+  （控えが無い＝今までの仲間は「空」）なら「変えていない」→ 配布の値を入れる。仲間が書いた・変えた値は上書きしない（控えも更新しない）。
+  配布側が空なら何もしない（消さない）。削除したモデル（一覧に無い ID）は復活させない。updated_at・ほかの項目は変えない。新しく取り込むモデルも控えを記録。
+- SYNC_VERSION 4 → 5（shared_models が同じままでも、仲間の次の起動で1回確認し直す＝今の配布の look_point 19件が届く）。
+  起動時の表示「登録モデル N 件に見分けるポイントを入れました（自分で書いたモデルはそのままです）。」
+- テスト `tests/test_models_sync.py`: test_look_point_new_and_existing（旧 test_look_point_new_only を置き換え）・
+  test_look_point_edited_kept_deleted_not_revived・test_look_point_later_update。
+- export_models はしていない（配布は 109件のまま。37件に減らすかは未定）。

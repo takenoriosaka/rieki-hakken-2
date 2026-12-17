@@ -11,6 +11,9 @@
   取り込んだときの配布の検索ワードを `shared_words`（ID → 言葉のリスト）に控え、仲間の今の検索ワードがその控えと同じなら「変えていない」。
   控えが無い（この仕組みより前に取り込んだ）ときは、仲間の検索ワードが空か、前に配った検索ワード（配布の `words_old`）のどれかと同じなら「変えていない」。
   変えていたら仲間の検索ワードのまま（控えも更新しない）。オン/オフ・写真・名前・相場・カテゴリー・updated_at は変えない・削除したモデルは復活させない。
+・例外（2026-12-17）: 見分けるポイント（look_point）も検索ワードと同じ考え方。配った値を `shared_look`（ID → 文字）に控え、
+  仲間の今の値が控えと同じ（控えが無いときは空）なら「変えていない」→ 配布の値を入れる。配布が空のときは何もしない（消さない）。
+  仲間が書いた・変えた値はそのまま。削除したモデルは復活させない。
 ・足したモデルは「探さない」（enabled = false）から始まる。写真は model_photos/ にコピーする。
 ・写真の特徴量: 版（fp_version）が違う、またはこの Mac の Vision と長さが違うときは、この Mac で計算し直す。
   計算できなければ配られた特徴量をそのまま使う。
@@ -40,7 +43,8 @@ SHARED_PHOTOS = os.path.join(SHARED_DIR, "photos")
 STAMP_PATH = os.path.join(BASE_DIR, ".shared_models.sha256")
 FRIEND_MARK = os.path.join(BASE_DIR, ".rieki_friend_mode")
 # 取り込み方の版。上げると models.json が同じでも次の起動で1回確認し直す（2 = 取り込み済みのモデルにもカテゴリーを補う）
-SYNC_VERSION = "4"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08） / 4: 取り込み済みのモデルの検索ワードも更新（2026-12-09）
+SYNC_VERSION = "5"   # 3: 型番を検索ワードに入れる・除外ワードを使わない（2026-12-08） / 4: 取り込み済みのモデルの検索ワードも更新（2026-12-09）
+# 5: 取り込み済みのモデルにも見分けるポイントを入れる（2026-12-17）
 _ID_RE = re.compile(r"[0-9a-f]{10}")
 _FILE_RE = re.compile(r"[0-9a-f]{10}_[0-9a-f]{8}\.jpg")
 
@@ -96,7 +100,7 @@ def _clean(se: dict) -> dict | None:
             e["category"] = c
     except Exception:
         pass
-    lp = _str(se.get("look_point"), 120)       # 見分けるポイント（2026-12-16。新しく取り込むモデルだけ）
+    lp = _str(se.get("look_point"), 120)       # 見分けるポイント（2026-12-16。取り込み済みは 2026-12-17 から）
     if lp:
         e["look_point"] = lp
     e["photos"] = photos
@@ -187,6 +191,9 @@ def import_shared(force: bool = False) -> dict | None:
         snap = data.get("shared_words")
         snap = dict(snap) if isinstance(snap, dict) else {}
         words_updated = 0
+        look = data.get("shared_look")
+        look = dict(look) if isinstance(look, dict) else {}
+        look_updated = 0
         new = []
         for raw in src.get("entries") or []:
             e = _clean(raw)
@@ -218,6 +225,16 @@ def import_shared(force: bool = False) -> dict | None:
                             local.pop("words", None)
                         snap[e["id"]] = new_words
                         words_updated += 1
+                # 見分けるポイント: 仲間が書いていない・変えていなければ配布の値を入れる（2026-12-17。空の配布では消さない）
+                new_lp = e.get("look_point") or ""
+                if local is not None and new_lp:
+                    cur_lp = str(local.get("look_point") or "").strip()
+                    if cur_lp == new_lp:
+                        look[e["id"]] = new_lp
+                    elif cur_lp == str(look.get(e["id"]) or ""):
+                        local["look_point"] = new_lp
+                        look[e["id"]] = new_lp
+                        look_updated += 1
                 continue
             seen.add(e["id"])
             imported.append(e["id"])
@@ -225,6 +242,8 @@ def import_shared(force: bool = False) -> dict | None:
                 continue
             new.append(e)
             snap[e["id"]] = list(e.get("words") or [])
+            if e.get("look_point"):
+                look[e["id"]] = e["look_point"]
             if e.get("category") and e["id"] not in filled_set:
                 filled_set.add(e["id"])
                 filled.append(e["id"])
@@ -251,11 +270,13 @@ def import_shared(force: bool = False) -> dict | None:
             data["shared_category_filled"] = filled
         if snap:
             data["shared_words"] = snap
+        if look:
+            data["shared_look"] = look
         model_match.save(data)
     with open(STAMP_PATH, "w", encoding="utf-8") as f:
         f.write(h + "\n")
     return {"added": len(new), "refit": refit, "total": len(data["entries"]), "category_filled": cat_filled,
-            "words_updated": words_updated}
+            "words_updated": words_updated, "look_updated": look_updated}
 
 
 def run_auto(force: bool = False) -> None:
@@ -273,10 +294,12 @@ def run_auto(force: bool = False) -> None:
         print(f"登録モデル {r['category_filled']} 件にカテゴリーを入れました（カテゴリーが未設定だったもの）。")
     if r.get("words_updated"):
         print(f"登録モデル {r['words_updated']} 件の検索ワードを最新の配布に合わせました（自分で検索ワードを変えたモデルはそのままです）。")
+    if r.get("look_updated"):
+        print(f"登録モデル {r['look_updated']} 件に見分けるポイントを入れました（自分で書いたモデルはそのままです）。")
     if r["added"]:
         print(f"登録モデルを {r['added']} 件追加しました（モデル登録 全{r['total']}件）。")
         print("  追加した分は「探さない」になっています。画面の「モデル登録」で探したいモデルをオンにしてください。")
-    elif not r.get("category_filled") and not r.get("words_updated"):
+    elif not r.get("category_filled") and not r.get("words_updated") and not r.get("look_updated"):
         print("登録モデルを確認しました（新しいモデルはありませんでした）。")
 
 
