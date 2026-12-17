@@ -436,3 +436,13 @@ python generate_dashboard.py --open  # ダッシュボードHTMLだけ再生成�
   `"seeded": true` を保存（消しても入れ直さない）。見本は `"sample": true`（画面に「見本」バッジ＋「消しても大丈夫です」）、編集すると外れる。
 - 条件を選ぶ・フリーリサーチの画面の上に「マイブランド：登録 N件（オン M件） ✏️ 登録・編集する」（`[data-ml-link]`、押すとマイブランド登録へ）。
 - モデル・型番のリサーチ（条件を選ぶ）とフリーリサーチはそのまま使える。
+
+## 2026-12-17: 「探す」オフの73件を削除（本人の Mac だけ。ユーザー決定）
+- 110件 → 37件（残りは「探す」オンの37件そのまま・並びも同じ）。画面の削除と同じ DELETE /api/models/<id> を73回（`model_match.delete_entry` ＋ `model_share.remove`）。
+  消えたもの: registry の entry と model_photos/ のそのモデルの写真（143枚。219→76枚）。model_share は未接続（model_share.json なし）なので共有への送信なし。
+- 普段の削除が触らないものはそのまま残した: model_feedback.json の「正しい/違う」の記録・覚えた除外ワード（rules）、model_learn_photos/ の例の写真（消したモデルの分 33枚）、
+  registry の `otakara_imported`（残るのでお宝図鑑から同じ投稿を取り込み直さない）。
+- 控え: model_registry.json.bak-20261217-143606-delete73・model_feedback.json.bak-20261217-143606-delete73・model_photos.bak-20261217-143606-delete73.tgz（model_photos＋model_learn_photos）。
+- 取り込み直しの心配なし: models_sync.run_auto は .rieki_friend_mode がある Mac だけ動く（本人の Mac には無い）。
+- export_models / shared_models の commit / push はまだしていない（配布は 109件のまま）。後で export_models をすると配布は37件になり、
+  消した73件の写真も shared_models/photos から消える。仲間の Mac の73件は消えない（models_sync は新しい ID を足すだけで削除しない）。新しく setup する仲間には37件だけ届く。
